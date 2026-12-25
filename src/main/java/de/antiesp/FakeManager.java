@@ -1066,6 +1066,10 @@ final class FakeManager {
 
     private void unmarkBypassed(UUID playerId, ChunkId id, ChunkData data) {
         data.bypassedViewers.remove(playerId);
+        removeBypassedIndex(playerId, id);
+    }
+
+    private void removeBypassedIndex(UUID playerId, ChunkId id) {
         Set<ChunkId> tracked = bypassedChunks.get(playerId);
         if (tracked == null) return;
         tracked.remove(id);
@@ -1230,6 +1234,7 @@ final class FakeManager {
             }
         } else {
             removeViewerIndex(player, id);
+            removeBypassedIndex(player, id);
         }
 
         queue.removeIf(request -> {
