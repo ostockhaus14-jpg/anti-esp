@@ -16,7 +16,7 @@ The plugin is created at `target/AntiESP.jar`. GitHub Actions compiles it with J
 2. Start the server once to create `plugins/AntiESP/config.yml`.
 3. Review the world and block settings, then restart or run `/antiesp reload`.
 
-Older configurations are upgraded additively. Missing defaults are inserted while existing custom values and the `blocks` list are retained.
+Older configurations are upgraded additively. Missing defaults and their explanatory comments are inserted while existing custom values, comments, unknown custom keys, and the `blocks` list are retained.
 
 ## Commands and permissions
 

@@ -1,6 +1,8 @@
 package de.antiesp;
 
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -30,8 +32,33 @@ public final class AntiEspPlugin extends JavaPlugin {
     }
 
     private void mergeMissingConfigDefaults() {
-        // Add new settings to older config.yml files without replacing custom values.
-        getConfig().options().copyDefaults(true);
+        var config = getConfig();
+        var defaults = config.getDefaults();
+        if (defaults == null) {
+            getLogger().warning("Konfigurations-Standardwerte konnten nicht geladen werden.");
+            return;
+        }
+
+        List<String> paths = new ArrayList<>(defaults.getKeys(true));
+        // Copy only missing leaf values. Custom values and unknown custom keys stay intact.
+        for (String path : paths) {
+            if (!defaults.isConfigurationSection(path) && !config.contains(path, true)) {
+                config.set(path, defaults.get(path));
+            }
+        }
+
+        // Copy explanatory comments for newly introduced settings as well, so older
+        // installations receive the same documented config.yml as fresh installations.
+        for (String path : paths) {
+            if (config.getComments(path).isEmpty()) {
+                List<String> comments = defaults.getComments(path);
+                if (!comments.isEmpty()) config.setComments(path, comments);
+            }
+            if (config.getInlineComments(path).isEmpty()) {
+                List<String> comments = defaults.getInlineComments(path);
+                if (!comments.isEmpty()) config.setInlineComments(path, comments);
+            }
+        }
         saveConfig();
     }
 

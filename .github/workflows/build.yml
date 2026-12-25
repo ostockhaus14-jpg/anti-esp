@@ -82,8 +82,14 @@ jobs:
           test -f plugins/AntiESP/config.yml
           grep -Eq '^secret: -?[1-9][0-9]*$' plugins/AntiESP/config.yml
           grep -Eq '^config-version: 2$' plugins/AntiESP/config.yml
-          grep -Fq 'ANCIENT_DEBRIS' plugins/AntiESP/config.yml
+          awk '
+            /^blocks:[[:space:]]*$/ { in_blocks=1; next }
+            in_blocks && /^[^[:space:]#]/ { in_blocks=0 }
+            in_blocks && /ANCIENT_DEBRIS/ { found=1 }
+            END { if (!found) exit 1 }
+          ' plugins/AntiESP/config.yml
           grep -Fq 'generation-task-micros-per-tick' plugins/AntiESP/config.yml
+          grep -Fq '# Das Nether-Bedrockdach verfaelscht' plugins/AntiESP/config.yml
           grep -Fq 'min-y: 8' plugins/AntiESP/config.yml
           grep -Fq 'max-y: 32' plugins/AntiESP/config.yml
           grep -Fq 'AntiESP wurde aktiviert' paper.log
