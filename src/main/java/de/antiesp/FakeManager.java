@@ -543,6 +543,7 @@ final class FakeManager {
             markBypassed(playerId, id, data);
             return;
         }
+        bypassScanComplete.remove(playerId);
         unmarkBypassed(playerId, id, data);
 
         BitSet revealed = data.revealed.computeIfAbsent(playerId, ignored -> new BitSet());
