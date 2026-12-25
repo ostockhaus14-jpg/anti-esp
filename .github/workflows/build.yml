@@ -1,0 +1,50 @@
+name: Build AntiESP
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: antiesp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compile and package (Java 25)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Build and verify
+        run: mvn --batch-mode --no-transfer-progress clean verify
+
+      - name: Verify plugin jar contents
+        shell: bash
+        run: |
+          test -f target/AntiESP.jar
+          jar tf target/AntiESP.jar | grep -Fx 'plugin.yml'
+          jar tf target/AntiESP.jar | grep -Fx 'config.yml'
+          jar tf target/AntiESP.jar | grep -Fx 'de/antiesp/AntiEspPlugin.class'
+          jar tf target/AntiESP.jar | grep -Fx 'de/antiesp/FakeManager.class'
+
+      - name: Upload plugin jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntiESP-${{ github.sha }}
+          path: target/AntiESP.jar
+          if-no-files-found: error
+          retention-days: 14
