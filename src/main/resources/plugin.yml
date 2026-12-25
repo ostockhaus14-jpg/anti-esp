@@ -1,10 +1,10 @@
 name: AntiESP
-version: 1.0.0
+version: 1.1.0
 main: de.antiesp.AntiEspPlugin
 api-version: '1.21.10'
 commands:
   antiesp:
-    description: Reload und Statistik
+    description: AntiESP-Konfiguration, Status und Reload
     usage: /antiesp <reload|stats>
     permission: antiesp.admin
 permissions:

@@ -54,7 +54,9 @@ final class FakeManager {
     private record ChunkId(UUID world, long key) {}
     private record Request(UUID player, UUID world, int cx, int cz) {}
     private record Change(UUID world, int x, int y, int z) {}
-    private record Settings(int cover, int clusters) {}
+    private record Settings(int cover, int clusters, int minY, int maxY,
+                            int minClusterSize, int maxClusterSize,
+                            WeightedPalette<Material> palette) {}
     private record PlayerPosition(UUID world, int x, int y, int z) {}
     private record BlockSnapshot(boolean occluding, long stateFingerprint) {}
 
@@ -192,7 +194,6 @@ final class FakeManager {
     private final ArrayDeque<ChangeTask> changeQueue = new ArrayDeque<>();
     private final Set<Change> pendingChanges = new HashSet<>();
     private final Map<World.Environment, Settings> settings = new EnumMap<>(World.Environment.class);
-    private final List<Material> palette = new ArrayList<>();
 
     private long secret;
     private long budgetNanos;
@@ -201,6 +202,9 @@ final class FakeManager {
     private int buildDistance;
     private int verifyPerTick;
     private int verifyIntervalTicks;
+    private int revealIntervalTicks;
+    private long generationSliceNanos;
+    private long verificationSliceNanos;
 
     FakeManager(AntiEspPlugin plugin) {
         this.plugin = plugin;
@@ -223,11 +227,21 @@ final class FakeManager {
         millis = Math.max(0.1, Math.min(10.0, millis));
         budgetNanos = (long) (millis * 1_000_000L);
 
+        int generationMicros = bounded("performance.generation-task-micros-per-tick",
+                c.getInt("performance.generation-task-micros-per-tick", 400), 50, 1000);
+        int verificationMicros = bounded("performance.verification-task-micros-per-tick",
+                c.getInt("performance.verification-task-micros-per-tick", 300), 50, 1000);
+        generationSliceNanos = generationMicros * 1_000L;
+        verificationSliceNanos = verificationMicros * 1_000L;
+
         verifyPerTick = bounded("performance.verify-chunks-per-tick",
                 c.getInt("performance.verify-chunks-per-tick", 1), 0, 8);
         verifyIntervalTicks = bounded("performance.verify-interval-ticks",
                 c.getInt("performance.verify-interval-ticks", 200), 20, 1200);
+        revealIntervalTicks = bounded("performance.player-reveal-interval-ticks",
+                c.getInt("performance.player-reveal-interval-ticks", 5), 1, 100);
 
+        List<Material> configuredBlocks = readConfiguredBlocks(c);
         settings.clear();
         for (World.Environment env : World.Environment.values()) {
             String path = "worlds." + env.name().toLowerCase(Locale.ROOT) + ".";
@@ -236,21 +250,57 @@ final class FakeManager {
             int minimumCover = env == World.Environment.NETHER ? 4 : 3;
             int cover = bounded(path + "cover", c.getInt(path + "cover", minimumCover),
                     minimumCover, 8);
-            // Ein harter Deckel verhindert extrem teure Chunk-Generierungen.
             int clusters = bounded(path + "clusters", c.getInt(path + "clusters", 24), 0, 48);
-            settings.put(env, new Settings(cover, clusters));
+            int minY = bounded(path + "min-y", c.getInt(path + "min-y", -9999), -9999, 1024);
+            int maxY = bounded(path + "max-y", c.getInt(path + "max-y", -9999), -9999, 1024);
+            int minClusterSize = bounded(path + "cluster-size-min",
+                    c.getInt(path + "cluster-size-min", 1), 1, 4);
+            int maxClusterSize = bounded(path + "cluster-size-max",
+                    c.getInt(path + "cluster-size-max", 4), minClusterSize, 4);
+            WeightedPalette<Material> weightedPalette = buildPalette(c, path, configuredBlocks);
+            settings.put(env, new Settings(cover, clusters, minY, maxY,
+                    minClusterSize, maxClusterSize, weightedPalette));
         }
+    }
 
-        palette.clear();
-        for (String name : c.getStringList("blocks")) {
+    private List<Material> readConfiguredBlocks(
+            org.bukkit.configuration.file.FileConfiguration config) {
+        List<Material> materials = new ArrayList<>();
+        Set<Material> seen = EnumSet.noneOf(Material.class);
+        for (String name : config.getStringList("blocks")) {
             Material material = Material.matchMaterial(name);
-            if (material != null && material.isBlock() && material.isItem()
-                    && !FORBIDDEN.contains(material.name())) {
-                palette.add(material);
-            } else {
+            if (material == null || !material.isBlock() || !material.isItem()
+                    || FORBIDDEN.contains(material.name())) {
                 plugin.getLogger().warning("Block ignoriert: " + name);
+                continue;
             }
+            if (!seen.add(material)) {
+                plugin.getLogger().warning("Doppelter Blockeintrag ignoriert: " + material.name());
+                continue;
+            }
+            materials.add(material);
         }
+        return materials;
+    }
+
+    private WeightedPalette<Material> buildPalette(
+            org.bukkit.configuration.file.FileConfiguration config,
+            String worldPath, List<Material> materials) {
+        WeightedPalette<Material> result = new WeightedPalette<>();
+        for (Material material : materials) {
+            String worldWeightPath = worldPath + "block-weights." + material.name();
+            String globalWeightPath = "block-weights." + material.name();
+            int weight = config.contains(worldWeightPath)
+                    ? config.getInt(worldWeightPath, 1)
+                    : config.getInt(globalWeightPath, 1);
+            weight = bounded(worldWeightPath, weight, 0, 100);
+            result.add(material, weight);
+        }
+        if (result.isEmpty()) {
+            plugin.getLogger().warning("Keine Fake-Bloecke fuer " + worldPath
+                    + " konfiguriert; dort werden keine Fakes erzeugt.");
+        }
+        return result;
     }
 
     private int bounded(String path, int value, int min, int max) {
@@ -270,7 +320,7 @@ final class FakeManager {
 
         processChanges(deadline);
 
-        if (ticks % 5 == 0) {
+        if (ticks % revealIntervalTicks == 0) {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (System.nanoTime() >= deadline) break;
                 revealAround(player, deadline);
@@ -358,7 +408,8 @@ final class FakeManager {
      */
     private void processGenerations(long deadline) {
         int tasksThisTick = generationQueue.size();
-        long sliceNanos = Math.min(400_000L, Math.max(50_000L, budgetNanos / 4L));
+        long sliceNanos = Math.min(generationSliceNanos,
+                Math.max(50_000L, budgetNanos / 4L));
 
         while (tasksThisTick-- > 0 && !generationQueue.isEmpty()
                 && System.nanoTime() < deadline) {
@@ -404,7 +455,7 @@ final class FakeManager {
      */
     private boolean advanceGeneration(GenerationTask task, ChunkData data,
                                       World world, long deadline) {
-        if (palette.isEmpty() || task.settings.clusters <= 0) return true;
+        if (task.settings.palette.isEmpty() || task.settings.clusters <= 0) return true;
 
         int radius = task.settings.cover;
         int minY = world.getMinHeight();
@@ -487,14 +538,16 @@ final class FakeManager {
                         task.chunkSeed + cluster * 0x632BE59BD9B4E019L);
                 task.x = task.random.nextInt(16);
                 task.z = task.random.nextInt(16);
-                task.top = world.getHighestBlockYAt((task.cx << 4) + task.x,
-                        (task.cz << 4) + task.z) - radius;
+                int surfaceY = world.getHighestBlockYAt((task.cx << 4) + task.x,
+                        (task.cz << 4) + task.z);
+                HeightRange range = HeightRange.resolve(world.getMinHeight(),
+                        world.getMaxHeight(), surfaceY, radius,
+                        task.settings.minY, task.settings.maxY);
+                if (range == null) continue;
 
-                int bottom = minY + radius;
-                if (task.top <= bottom) continue;
-
-                task.y = task.random.nextInt(bottom, task.top);
-                task.size = 1 + task.random.nextInt(4);
+                task.y = task.random.nextInt(range.minInclusive(), range.maxExclusive());
+                task.size = task.random.nextInt(task.settings.minClusterSize,
+                        task.settings.maxClusterSize + 1);
                 task.attempt = 0;
                 task.clusterReady = true;
             }
@@ -505,7 +558,7 @@ final class FakeManager {
             }
 
             // Random-Aufrufe bleiben in derselben Reihenfolge wie in Version 1.0.
-            Material fakeMaterial = palette.get(task.random.nextInt(palette.size()));
+            Material fakeMaterial = task.settings.palette.choose(task.random);
             int facing = task.random.nextInt(4);
             int localX = task.x++;
             task.attempt++;
@@ -1120,7 +1173,8 @@ final class FakeManager {
 
     private void verifyNext(long deadline) {
         int tasksThisTick = verifyQueue.size();
-        long sliceNanos = Math.min(300_000L, Math.max(50_000L, budgetNanos / 5L));
+        long sliceNanos = Math.min(verificationSliceNanos,
+                Math.max(50_000L, budgetNanos / 5L));
 
         while (tasksThisTick-- > 0 && !verifyQueue.isEmpty()
                 && System.nanoTime() < deadline) {

@@ -1,28 +1,113 @@
-# Geheimer Seed fuer die Positionen. 0 = wird beim ersten Start erzeugt. Nicht weitergeben!
+# AntiESP 1.1.0
+# Beim Update werden fehlende Einstellungen automatisch ergaenzt.
+# Vorhandene eigene Werte und deine bestehende "blocks"-Liste bleiben erhalten.
+# Nach manuellen Aenderungen: /antiesp reload
+
+config-version: 2
+
+# Interner Seed fuer reproduzierbare, schwer erratbare Fake-Positionen.
+# 0 = beim Start automatisch erzeugen. Nicht veraendern oder weitergeben.
 secret: 0
 
-# cover: so viele feste Bloecke muessen in JEDE Richtung (auch schraeg) um einen Fake liegen.
-# clusters: Versuche pro Chunk. Mehr = mehr Fakes und mehr Rechenaufwand.
+# Welten und Platzierungsbereiche.
 worlds:
-  normal:  { enabled: true, cover: 3, clusters: 24 }
-  nether:  { enabled: true, cover: 4, clusters: 24 }
-  the_end: { enabled: true, cover: 3, clusters: 12 }
+  normal:
+    enabled: true
+    # 3 = Wuerfel mit 7 x 7 x 7 = 343 Bloecken. Alle muessen voll undurchsichtig
+    # sein. Hoeher = besser abgeschirmt, aber weniger gueltige Stellen und mehr CPU.
+    # Erlaubt: 3 bis 8.
+    cover: 3
+    # Cluster-Versuche pro Chunk. Mehr = mehr moegliche Fakes, aber mehr Arbeit.
+    # Erlaubt: 0 bis 48.
+    clusters: 24
+    # -9999 = automatisch ab Welt-Untergrenze + cover.
+    # Fester Wert = Fake-Kandidaten duerfen nicht darunter liegen.
+    min-y: -9999
+    # -9999 = automatisch bis unter die Oberflaeche der X/Z-Spalte.
+    # Fester Wert = Fake-Kandidaten duerfen nicht darueber liegen (inklusive).
+    max-y: -9999
+    # Anzahl Kandidaten, die jeder Cluster versucht.
+    cluster-size-min: 1
+    cluster-size-max: 4
 
-# Kommt ein Spieler einem Fake naeher, wird er nur fuer diesen Spieler aufgedeckt.
-reveal-distance: 6
-# Wird in dieser Entfernung ein Block gebaut/abgebaut, wird der Fake vorsichtshalber fuer alle entfernt.
-build-distance: 6
+  nether:
+    enabled: true
+    # 4 = Wuerfel mit 9 x 9 x 9 = 729 Bloecken muessen den Fake umgeben.
+    cover: 4
+    # Das Nether-Bedrockdach verfaelscht die automatische Oberflaechenhoehe.
+    # Deshalb wird standardmaessig gezielt im Bereich Y=8 bis Y=32 gesucht.
+    min-y: 8
+    max-y: 32
+    clusters: 32
+    cluster-size-min: 1
+    cluster-size-max: 4
+    # Gilt nur, wenn ANCIENT_DEBRIS auch in der globalen "blocks"-Liste steht.
+    # Gewicht 20 = 20-mal so haeufig ausgewaehlt wie ein Material mit Gewicht 1.
+    block-weights:
+      ANCIENT_DEBRIS: 20
 
-performance:
-  max-millis-per-tick: 2.0       # Zeitbudget fuer Warteschlange, Aenderungen und Hintergrundpruefung.
-  verify-chunks-per-tick: 1      # Wie viele neue Chunk-Pruefungen pro Tick gestartet werden (0 deaktiviert).
-  verify-interval-ticks: 200     # Erneute Vollpruefung der Fake-Umgebung; 200 Ticks = 10 Sekunden.
+  the_end:
+    enabled: true
+    cover: 3
+    clusters: 24
+    # End-Inseln sind nicht durchgehend. Kandidaten werden auf Inselhoehen begrenzt.
+    min-y: 10
+    max-y: -9999
+    cluster-size-min: 1
+    cluster-size-max: 3
 
-# Diese Materialien werden nur clientseitig als Fake-Bloecke angezeigt.
-# Erlaubt sind Block-Materialien mit Item-Form; sie muessen nicht in Survival abbaubar sein.
-# Tile-Entity-Fakes enthalten keine echten Inventare oder serverseitigen Blockdaten.
+# Materialliste fuer Fake-Bloecke. Jeder Eintrag wird nur clientseitig angezeigt;
+# die echte Welt und echte Bloecke werden nicht veraendert.
+# ANCIENT_DEBRIS kannst du hier ergaenzen; im Nether erhaelt es dann automatisch
+# das oben angegebene Gewicht 20 statt der normalen Gewichtung 1.
 blocks:
   [SPAWNER, TORCH, SOUL_TORCH, REDSTONE_TORCH, LANTERN, CHEST, TRAPPED_CHEST, BARREL, ENDER_CHEST,
    SHULKER_BOX, FURNACE, BLAST_FURNACE, SMOKER, CRAFTING_TABLE, ENCHANTING_TABLE, ANVIL,
    BREWING_STAND, HOPPER, DISPENSER, DROPPER, OBSERVER, BEACON, BOOKSHELF, DIAMOND_BLOCK,
    IRON_BLOCK, OBSIDIAN, COBBLESTONE, OAK_PLANKS, GLOWSTONE]
+
+# Globale Materialgewichte (optional). Nicht eingetragene Materialien haben Gewicht 1.
+# Weltspezifische Werte unter worlds.<welt>.block-weights ueberschreiben diese.
+# Gewicht 0 deaktiviert ein Material in dieser Welt; erlaubt sind 0 bis 100.
+block-weights: {}
+
+# Spieler-Entdeckung.
+# Wenn ein Spieler einem Fake naeher kommt, wird nur fuer ihn der echte Block gesendet.
+# Kleiner = Fakes werden frueher aufgedeckt; grosser = Fakes bleiben laenger sichtbar.
+reveal-distance: 6
+# Bei einer echten Blockaenderung werden Fakes innerhalb dieses Radius fuer alle entfernt.
+# Groesser = vorsichtiger/sicherer, aber beim Bauen verschwinden mehr Fakes.
+build-distance: 6
+
+performance:
+  # Gemeinsames Zeitlimit fuer ALLE AntiESP-Arbeit pro Server-Tick (nicht pro Chunk).
+  # Bei 20 TPS hat ein Tick 50 ms; 2.0 ms sind maximal ca. 4 % dieses Zeitfensters.
+  # HOEHER: Warteschlangen, Chunk-Generierung und Pruefungen werden schneller abgearbeitet,
+  #         AntiESP kann aber mehr Hauptthread-Zeit verbrauchen und MSPT/Lag erhoehen.
+  # NIEDRIGER: weniger AntiESP-Arbeit je Tick, aber neue Chunks bekommen spaeter Fakes
+  #            und Sicherheitspruefungen brauchen laenger.
+  # Erlaubt: 0.1 bis 10.0 ms. Fuer den Anfang 2.0 beibehalten.
+  max-millis-per-tick: 2.0
+
+  # Maximale Arbeitszeit fuer EINEN Chunk-Generierungsauftrag in einem Tick.
+  # Hoeher = dieser Chunk wird schneller fertig; niedriger = Arbeit auf mehr Ticks verteilt.
+  # Das gemeinsame max-millis-per-tick bleibt immer die Obergrenze.
+  generation-task-micros-per-tick: 400
+
+  # Maximale Arbeitszeit fuer EINEN Sicherheitspruefungsauftrag in einem Tick.
+  # Hoeher = Blockaenderungen werden schneller abgearbeitet; niedriger = kleinere CPU-Spitzen,
+  #           aber eine groessere Pruefwarteschlange.
+  verification-task-micros-per-tick: 300
+
+  # Wie viele neue Chunk-Pruefungen pro Tick gestartet werden. 0 deaktiviert sie.
+  # Hoeher = mehr Chunks werden parallel geprueft, kostet mehr CPU.
+  verify-chunks-per-tick: 1
+
+  # Abstand zwischen abgeschlossenen Pruefungen desselben Chunks.
+  # 20 Ticks = ca. 1 Sekunde; 200 Ticks = ca. 10 Sekunden bei 20 TPS.
+  # Kleiner = stille Aenderungen schneller erkennen, aber mehr Dauerlast.
+  verify-interval-ticks: 200
+
+  # Wie oft die Spielernaehe zu Fake-Bloecken kontrolliert wird.
+  # 5 Ticks = ca. 0.25 Sekunden bei 20 TPS. Kleiner = schnellere Aufdeckung, mehr CPU.
+  player-reveal-interval-ticks: 5

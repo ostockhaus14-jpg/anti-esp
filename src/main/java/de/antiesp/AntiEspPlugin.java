@@ -11,6 +11,7 @@ public final class AntiEspPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        mergeMissingConfigDefaults();
         ensureSecret();
 
         manager = new FakeManager(this);
@@ -26,6 +27,12 @@ public final class AntiEspPlugin extends JavaPlugin {
         if (manager != null) {
             manager.restoreAll();
         }
+    }
+
+    private void mergeMissingConfigDefaults() {
+        // Add new settings to older config.yml files without replacing custom values.
+        getConfig().options().copyDefaults(true);
+        saveConfig();
     }
 
     private void ensureSecret() {
@@ -48,6 +55,7 @@ public final class AntiEspPlugin extends JavaPlugin {
         if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
             manager.restoreAll();
             reloadConfig();
+            mergeMissingConfigDefaults();
             ensureSecret();
             manager.loadSettings();
             manager.resendAll();

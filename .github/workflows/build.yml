@@ -1,4 +1,4 @@
-name: Build AntiESP
+name: Build AntiESP 1.1.0
 
 on:
   push:
@@ -42,6 +42,8 @@ jobs:
           jar tf target/AntiESP.jar | grep -Fx 'de/antiesp/Listeners.class'
           jar tf target/AntiESP.jar | grep -Fx 'de/antiesp/FakeManager.class'
           jar tf target/AntiESP.jar | grep -Fx 'de/antiesp/PositionBits.class'
+          jar tf target/AntiESP.jar | grep -Fx 'de/antiesp/HeightRange.class'
+          jar tf target/AntiESP.jar | grep -Fx 'de/antiesp/WeightedPalette.class'
 
       - name: Smoke test on Paper 1.21.10
         shell: bash
@@ -49,7 +51,7 @@ jobs:
           set -euo pipefail
 
           PAPER_VERSION='1.21.10'
-          USER_AGENT='AntiESP-CI/1.0 (https://github.com/ostockhaus14-jpg/anti-esp)'
+          USER_AGENT='AntiESP-CI/1.1.0 (https://github.com/ostockhaus14-jpg/anti-esp)'
           BUILDS_URL="https://fill.papermc.io/v3/projects/paper/versions/${PAPER_VERSION}/builds"
 
           BUILDS="$(curl --fail --silent --show-error --location \
@@ -67,6 +69,14 @@ jobs:
           echo "${PAPER_SHA256}  .paper-smoke/paper.jar" | sha256sum --check
 
           cp target/AntiESP.jar .paper-smoke/plugins/AntiESP.jar
+          # Simulate an existing server config with a custom material list.
+          # The plugin must add new defaults without replacing this list.
+          mkdir -p .paper-smoke/plugins/AntiESP
+          cat > .paper-smoke/plugins/AntiESP/config.yml <<'EOF'
+          secret: 0
+          blocks:
+            - ANCIENT_DEBRIS
+          EOF
           printf 'eula=true\n' > .paper-smoke/eula.txt
           cat > .paper-smoke/server.properties <<'EOF'
           online-mode=false
@@ -81,7 +91,34 @@ jobs:
           printf 'antiesp stats\nantiesp reload\nantiesp stats\nstop\n' | timeout 120s java -Xms512M -Xmx1G -jar paper.jar --nogui > paper.log 2>&1
           cat paper.log
           test -f plugins/AntiESP/config.yml
-          grep -Eq '^secret: -?[1-9][0-9]*$' plugins/AntiESP/config.yml
+          grep -Eq '^secret: -?[1-9][0-9]*
+          grep -Fq 'AntiESP neu geladen.' paper.log
+          grep -Fq 'AntiESP:' paper.log
+
+      - name: Upload plugin jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: AntiESP-${{ github.sha }}
+          path: target/AntiESP.jar
+          if-no-files-found: error
+          retention-days: 14
+ plugins/AntiESP/config.yml
+          grep -Eq '^config-version: 2
+          grep -Fq 'AntiESP neu geladen.' paper.log
+          grep -Fq 'AntiESP:' paper.log
+
+      - name: Upload plugin jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: AntiESP-${{ github.sha }}
+          path: target/AntiESP.jar
+          if-no-files-found: error
+          retention-days: 14
+ plugins/AntiESP/config.yml
+          grep -Fq 'ANCIENT_DEBRIS' plugins/AntiESP/config.yml
+          grep -Fq 'generation-task-micros-per-tick' plugins/AntiESP/config.yml
+          grep -Fq 'min-y: 8' plugins/AntiESP/config.yml
+          grep -Fq 'max-y: 32' plugins/AntiESP/config.yml
           grep -Fq 'AntiESP wurde aktiviert' paper.log
           grep -Fq 'AntiESP neu geladen.' paper.log
           grep -Fq 'AntiESP:' paper.log
