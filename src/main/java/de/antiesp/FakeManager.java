@@ -443,7 +443,11 @@ final class FakeManager {
     private void sendFakeStates(Player player, World world, int cx, int cz, ChunkData data) {
         // Permissions may change while a chunk is being generated. Never send
         // a delayed fake-block packet to a player who currently has bypass.
-        if (player.hasPermission("antiesp.bypass")) return;
+        if (player.hasPermission("antiesp.bypass")) {
+            data.bypassedViewers.add(player.getUniqueId());
+            return;
+        }
+        data.bypassedViewers.remove(player.getUniqueId());
 
         BitSet revealed = data.revealed.computeIfAbsent(player.getUniqueId(), ignored -> new BitSet());
         Location eye = player.getEyeLocation();
