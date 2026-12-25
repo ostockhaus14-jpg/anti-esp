@@ -315,6 +315,9 @@ final class FakeManager {
             return;
         }
 
+        // A non-bypass chunk request also proves that the permission was
+        // revoked, even if it is re-granted before the periodic player scan.
+        bypassScanComplete.remove(request.player);
         unmarkBypassed(request.player, id, data);
         if (!data.generated) {
             scheduleGeneration(id, world, request.cx, request.cz, settingsForWorld, data);
