@@ -92,7 +92,8 @@ final class Listeners implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEntityChange(EntityChangeBlockEvent event) {
-        removed(event.getBlock());
+        manager.changed(event.getBlock());
+        manager.refreshPlacementAfterUpdate(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
