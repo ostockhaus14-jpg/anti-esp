@@ -78,9 +78,11 @@ jobs:
           EOF
 
           cd .paper-smoke
-          printf 'antiesp stats\nstop\n' | timeout 120s java -Xms512M -Xmx1G -jar paper.jar --nogui > paper.log 2>&1
+          printf 'antiesp stats\nantiesp reload\nantiesp stats\nstop\n' | timeout 120s java -Xms512M -Xmx1G -jar paper.jar --nogui > paper.log 2>&1
           cat paper.log
+          test -f plugins/AntiESP/config.yml
           grep -Fq 'AntiESP wurde aktiviert' paper.log
+          grep -Fq 'AntiESP neu geladen.' paper.log
           grep -Fq 'AntiESP:' paper.log
 
       - name: Upload plugin jar
