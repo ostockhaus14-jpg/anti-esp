@@ -18,8 +18,9 @@ performance:
   verify-chunks-per-tick: 1      # Wie viele neue Chunk-Pruefungen pro Tick gestartet werden (0 deaktiviert).
   verify-interval-ticks: 200     # Abstand zwischen erneuten Sicherheitspruefungen; 200 Ticks = 10 Sekunden.
 
-# Nur Bloecke, die man im Survival besitzen kann. Tile-Entity-Fakes werden weiterhin
-# nur als Blockzustand gesendet; die echte Welt und Blockinventare werden nicht veraendert.
+# Diese Materialien werden nur clientseitig als Fake-Bloecke angezeigt.
+# Erlaubt sind Block-Materialien mit Item-Form; sie muessen nicht in Survival abbaubar sein.
+# Tile-Entity-Fakes enthalten keine echten Inventare oder serverseitigen Blockdaten.
 blocks:
   [SPAWNER, TORCH, SOUL_TORCH, REDSTONE_TORCH, LANTERN, CHEST, TRAPPED_CHEST, BARREL, ENDER_CHEST,
    SHULKER_BOX, FURNACE, BLAST_FURNACE, SMOKER, CRAFTING_TABLE, ENCHANTING_TABLE, ANVIL,
