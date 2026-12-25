@@ -56,6 +56,19 @@ class PositionBitsTest {
     }
 
     @Test
+    void boundsOversizedPersistedBitsetData() {
+        byte[] oversized = new byte[PositionBits.MAX_BITSET_BYTES + 32];
+        oversized[0] = 1;
+        oversized[oversized.length - 1] = (byte) 0xFF;
+
+        BitSet decoded = PositionBits.decode(oversized);
+
+        assertTrue(decoded.get(0));
+        assertEquals(1, decoded.cardinality());
+        assertTrue(PositionBits.encode(decoded).length <= PositionBits.MAX_BITSET_BYTES);
+    }
+
+    @Test
     void emptyBitSetRoundTripsAsEmptyBytes() {
         assertEquals(0, PositionBits.encode(new BitSet()).length);
         assertTrue(PositionBits.decode(new byte[0]).isEmpty());
