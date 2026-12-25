@@ -39,7 +39,9 @@ jobs:
           jar tf target/AntiESP.jar | grep -Fx 'plugin.yml'
           jar tf target/AntiESP.jar | grep -Fx 'config.yml'
           jar tf target/AntiESP.jar | grep -Fx 'de/antiesp/AntiEspPlugin.class'
+          jar tf target/AntiESP.jar | grep -Fx 'de/antiesp/Listeners.class'
           jar tf target/AntiESP.jar | grep -Fx 'de/antiesp/FakeManager.class'
+          jar tf target/AntiESP.jar | grep -Fx 'de/antiesp/PositionBits.class'
 
       - name: Upload plugin jar
         uses: actions/upload-artifact@v7
