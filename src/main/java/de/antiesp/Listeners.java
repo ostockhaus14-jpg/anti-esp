@@ -38,15 +38,14 @@ final class Listeners implements Listener {
         manager.forgetPlayer(event.getPlayer().getUniqueId());
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void onChunkUnload(ChunkUnloadEvent event) {
         manager.unload(event.getChunk());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBreak(BlockBreakEvent event) {
-        manager.unplaced(event.getBlock());
-        manager.changed(event.getBlock());
+        removed(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -56,58 +55,58 @@ final class Listeners implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBurn(BlockBurnEvent event) {
-        manager.changed(event.getBlock());
+        removed(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onFade(BlockFadeEvent event) {
-        manager.changed(event.getBlock());
+        removed(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onGrow(BlockGrowEvent event) {
-        manager.changed(event.getBlock());
+        removed(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onSpread(BlockSpreadEvent event) {
-        manager.changed(event.getBlock());
+        removed(event.getBlock());
         manager.changed(event.getSource());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onForm(BlockFormEvent event) {
-        manager.changed(event.getBlock());
+        removed(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onFlow(BlockFromToEvent event) {
-        manager.changed(event.getToBlock());
+        removed(event.getToBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEntityChange(EntityChangeBlockEvent event) {
-        manager.changed(event.getBlock());
+        removed(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBucketEmpty(PlayerBucketEmptyEvent event) {
-        manager.changed(event.getBlock());
+        removed(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBucketFill(PlayerBucketFillEvent event) {
-        manager.changed(event.getBlock());
+        removed(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEntityExplode(EntityExplodeEvent event) {
-        event.blockList().forEach(manager::changed);
+        event.blockList().forEach(this::removed);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBlockExplode(BlockExplodeEvent event) {
-        event.blockList().forEach(manager::changed);
+        event.blockList().forEach(this::removed);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -120,5 +119,10 @@ final class Listeners implements Listener {
     public void onPistonRetract(BlockPistonRetractEvent event) {
         manager.changed(event.getBlock());
         manager.pistonMoved(event.getBlocks(), event.getDirection().getOppositeFace());
+    }
+
+    private void removed(Block block) {
+        manager.unplaced(block);
+        manager.changed(block);
     }
 }
