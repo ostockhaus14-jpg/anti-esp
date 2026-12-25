@@ -35,6 +35,7 @@ final class FakeManager {
         final Set<UUID> viewers = new HashSet<>();
         // Ein Spieler, der einen Fake aus der Naehe gesehen hat, bekommt ihn nicht erneut.
         final Map<UUID, BitSet> revealed = new HashMap<>();
+        final Set<UUID> bypassedViewers = new HashSet<>();
         boolean generated;
     }
 
@@ -216,8 +217,7 @@ final class FakeManager {
     }
 
     void enqueue(Player player, World world, int cx, int cz) {
-        if (!settings.containsKey(world.getEnvironment())
-                || player.hasPermission("antiesp.bypass")) return;
+        if (!settings.containsKey(world.getEnvironment())) return;
 
         Request request = new Request(player.getUniqueId(), world.getUID(), cx, cz);
         if (pendingRequests.add(request)) queue.add(request);
@@ -228,9 +228,8 @@ final class FakeManager {
         World world = Bukkit.getWorld(request.world);
         long chunkKey = Chunk.getChunkKey(request.cx, request.cz);
 
-        if (player == null || player.hasPermission("antiesp.bypass") || world == null
-                || !player.getWorld().equals(world) || !player.isChunkSent(chunkKey)
-                || !world.isChunkLoaded(request.cx, request.cz)) return;
+        if (player == null || world == null || !player.getWorld().equals(world)
+                || !player.isChunkSent(chunkKey) || !world.isChunkLoaded(request.cx, request.cz)) return;
 
         Settings settingsForWorld = settings.get(world.getEnvironment());
         if (settingsForWorld == null) return;
@@ -239,17 +238,26 @@ final class FakeManager {
         ChunkData data = chunks.computeIfAbsent(id, ignored -> new ChunkData());
         data.viewers.add(request.player);
 
+        if (player.hasPermission("antiesp.bypass")) {
+            data.bypassedViewers.add(request.player);
+            return;
+        }
+
+        data.bypassedViewers.remove(request.player);
         if (!data.generated) {
-            if (!generationTasks.containsKey(id)) {
-                GenerationTask task = createGenerationTask(id, world, request.cx, request.cz,
-                        settingsForWorld);
-                generationTasks.put(id, task);
-                generationQueue.add(task);
-            }
+            scheduleGeneration(id, world, request.cx, request.cz, settingsForWorld, data);
             return;
         }
 
         sendFakeStates(player, world, request.cx, request.cz, data);
+    }
+
+    private void scheduleGeneration(ChunkId id, World world, int cx, int cz,
+                                    Settings settingsForWorld, ChunkData data) {
+        if (data.generated || generationTasks.containsKey(id)) return;
+        GenerationTask task = createGenerationTask(id, world, cx, cz, settingsForWorld);
+        generationTasks.put(id, task);
+        generationQueue.add(task);
     }
 
     private GenerationTask createGenerationTask(ChunkId id, World world, int cx, int cz,
@@ -651,6 +659,7 @@ final class FakeManager {
         if (player.getGameMode() == GameMode.SPECTATOR
                 || !settings.containsKey(player.getWorld().getEnvironment())) return;
 
+        refreshAfterBypass(player, deadline);
         World world = player.getWorld();
         UUID playerId = player.getUniqueId();
         Location eye = player.getEyeLocation();
@@ -795,6 +804,7 @@ final class FakeManager {
 
             ChunkData data = chunks.get(new ChunkId(currentWorld.getUID(), key));
             if (data == null || !data.viewers.contains(playerId)) continue;
+            data.bypassedViewers.add(playerId);
 
             int cx = (int) key;
             int cz = (int) (key >> 32);
@@ -824,6 +834,33 @@ final class FakeManager {
             }
 
             sendBlockChanges(player, realBlocks, tilePackets);
+        }
+    }
+
+    private void refreshAfterBypass(Player player, long deadline) {
+        UUID playerId = player.getUniqueId();
+        World world = player.getWorld();
+
+        for (long key : player.getSentChunkKeys()) {
+            if (System.nanoTime() >= deadline) return;
+
+            ChunkId id = new ChunkId(world.getUID(), key);
+            ChunkData data = chunks.get(id);
+            if (data == null || !data.viewers.contains(playerId)
+                    || !data.bypassedViewers.remove(playerId)) continue;
+
+            data.revealed.remove(playerId);
+            int cx = (int) key;
+            int cz = (int) (key >> 32);
+            if (!world.isChunkLoaded(cx, cz)) continue;
+
+            Settings current = settings.get(world.getEnvironment());
+            if (current == null) continue;
+            if (!data.generated) {
+                scheduleGeneration(id, world, cx, cz, current, data);
+            } else {
+                sendFakeStates(player, world, cx, cz, data);
+            }
         }
     }
 
@@ -911,6 +948,7 @@ final class FakeManager {
         if (data != null) {
             data.viewers.remove(player);
             data.revealed.remove(player);
+            data.bypassedViewers.remove(player);
             if (data.viewers.isEmpty()) {
                 chunks.remove(id);
                 removeVerification(id);
@@ -933,6 +971,7 @@ final class FakeManager {
             ChunkData data = entry.getValue();
             data.viewers.remove(player);
             data.revealed.remove(player);
+            data.bypassedViewers.remove(player);
             if (data.viewers.isEmpty()) {
                 removeVerification(entry.getKey());
                 removeGeneration(entry.getKey());
