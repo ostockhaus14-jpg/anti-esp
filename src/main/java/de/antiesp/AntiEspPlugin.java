@@ -11,40 +11,55 @@ public final class AntiEspPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        if (getConfig().getLong("secret") == 0) {
-            long secret;
-            do {
-                secret = new SecureRandom().nextLong();
-            } while (secret == 0L);
-            getConfig().set("secret", secret);
-            saveConfig();
-        }
+        ensureSecret();
+
         manager = new FakeManager(this);
         getServer().getPluginManager().registerEvents(new Listeners(manager), this);
         getServer().getScheduler().runTaskTimer(this, manager::tick, 1L, 1L);
         manager.resendAll();
+
+        getLogger().info("AntiESP wurde aktiviert (Paper 1.21.10 / Java 25).");
     }
 
     @Override
     public void onDisable() {
-        if (manager != null) manager.restoreAll();
+        if (manager != null) {
+            manager.restoreAll();
+        }
+    }
+
+    private void ensureSecret() {
+        if (getConfig().getLong("secret") != 0L) return;
+
+        SecureRandom random = new SecureRandom();
+        long secret;
+        do {
+            secret = random.nextLong();
+        } while (secret == 0L);
+
+        getConfig().set("secret", secret);
+        saveConfig();
     }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (manager == null) return true;
+
         if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
             manager.restoreAll();
             reloadConfig();
+            ensureSecret();
             manager.loadSettings();
             manager.resendAll();
             sender.sendMessage("AntiESP neu geladen.");
             return true;
         }
+
         if (args.length == 1 && args[0].equalsIgnoreCase("stats")) {
             sender.sendMessage(manager.stats());
             return true;
         }
+
         return false;
     }
 }
