@@ -477,6 +477,7 @@ final class FakeManager {
         int playerX = eye.getBlockX();
         int playerY = eye.getBlockY();
         int playerZ = eye.getBlockZ();
+        boolean spectator = player.getGameMode() == GameMode.SPECTATOR;
 
         Map<Position, BlockData> outgoing = new HashMap<>();
         List<TilePacket> tilePackets = new ArrayList<>();
@@ -489,7 +490,7 @@ final class FakeManager {
             int y = PositionBits.yOffset(packed) + world.getMinHeight();
             int z = (cz << 4) + PositionBits.localZ(packed);
 
-            if (near(playerX, playerY, playerZ, x, y, z, revealDistance)) {
+            if (!spectator && near(playerX, playerY, playerZ, x, y, z, revealDistance)) {
                 // Spieler war beim Chunk-Senden bereits nah genug: keinen Fake setzen.
                 revealed.set(packed);
                 continue;
@@ -1026,7 +1027,12 @@ final class FakeManager {
         });
     }
 
+    void chunkLoaded(Chunk chunk) {
+        invalidateGenerationCachesForChunk(chunk);
+    }
+
     void unload(Chunk chunk) {
+        invalidateGenerationCachesForChunk(chunk);
         UUID worldId = chunk.getWorld().getUID();
         long key = chunk.getChunkKey();
         ChunkId id = new ChunkId(worldId, key);
@@ -1040,6 +1046,34 @@ final class FakeManager {
             if (matches) pendingRequests.remove(request);
             return matches;
         });
+    }
+
+    private void invalidateGenerationCachesForChunk(Chunk chunk) {
+        World world = chunk.getWorld();
+        int minX = chunk.getX() << 4;
+        int minZ = chunk.getZ() << 4;
+        int maxX = minX + 15;
+        int maxZ = minZ + 15;
+        int minTaskX = (minX - 8) >> 4;
+        int maxTaskX = (maxX + 8) >> 4;
+        int minTaskZ = (minZ - 8) >> 4;
+        int maxTaskZ = (maxZ + 8) >> 4;
+
+        for (int cx = minTaskX; cx <= maxTaskX; cx++) {
+            for (int cz = minTaskZ; cz <= maxTaskZ; cz++) {
+                GenerationTask task = generationTasks.get(
+                        new ChunkId(world.getUID(), Chunk.getChunkKey(cx, cz)));
+                if (task == null) continue;
+                task.occlusionCache.clear();
+
+                if (task.scanning && task.candidateX + task.settings.cover >= minX
+                        && task.candidateX - task.settings.cover <= maxX
+                        && task.candidateZ + task.settings.cover >= minZ
+                        && task.candidateZ - task.settings.cover <= maxZ) {
+                    task.scanning = false;
+                }
+            }
+        }
     }
 
     private void removeVerification(ChunkId id) {
