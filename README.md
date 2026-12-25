@@ -29,6 +29,7 @@ The plugin is created at `target/AntiESP.jar`. The GitHub Actions workflow runs 
 - A nearby block placement, break, or other tracked world change removes affected fakes for all viewers. This is intentionally conservative.
 - Block-change detection includes common player, fluid, explosion, growth, entity, and piston changes. The periodic verifier is a secondary safety net, not a substitute for tracking every possible third-party world edit.
 - Candidate host blocks are listed in `FakeManager`. Blocks placed or moved after the plugin starts are recorded per chunk and excluded. Existing player builds from before installation cannot be reliably distinguished from natural terrain and may still be considered.
+- The fake-block palette accepts block materials that also have an item form. It can include creative-only blocks such as spawners; the plugin never changes the server-side block or inventory.
 - Legacy integer-array markers are migrated to compact bitsets when a chunk is next processed.
 - Fake blocks are only client-side block states. Fake tile-entity blocks do not contain real inventories or server-side block entities.
 
