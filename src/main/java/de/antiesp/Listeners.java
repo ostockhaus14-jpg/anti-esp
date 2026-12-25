@@ -127,7 +127,7 @@ final class Listeners implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPistonRetract(BlockPistonRetractEvent event) {
         manager.changed(event.getBlock());
-        manager.pistonMoved(event.getBlocks(), event.getDirection().getOppositeFace());
+        manager.pistonMoved(event.getBlocks(), event.getDirection());
     }
 
     private void removed(Block block) {
