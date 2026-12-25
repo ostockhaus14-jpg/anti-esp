@@ -82,7 +82,8 @@ final class Listeners implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onForm(BlockFormEvent event) {
-        removed(event.getBlock());
+        manager.changed(event.getBlock());
+        manager.refreshPlacementAfterUpdate(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
