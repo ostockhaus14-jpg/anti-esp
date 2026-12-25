@@ -17,7 +17,8 @@ import org.bukkit.persistence.PersistentDataType;
  * die Fake-Block-Logik veraendert.
  */
 final class FakeManager {
-    private static final int UNKNOWN = -1;\n    private static final int BUDGET_EXHAUSTED = -2;
+    private static final int UNKNOWN = -1;
+    private static final int BUDGET_EXHAUSTED = -2;
     private static final Set<String> FORBIDDEN = Set.of("BARRIER", "BEDROCK", "COMMAND_BLOCK",
             "CHAIN_COMMAND_BLOCK", "REPEATING_COMMAND_BLOCK", "STRUCTURE_BLOCK", "STRUCTURE_VOID",
             "JIGSAW", "LIGHT", "END_PORTAL_FRAME", "END_PORTAL", "NETHER_PORTAL", "END_GATEWAY",
@@ -261,7 +262,7 @@ final class FakeManager {
                 int facing = random.nextInt(4);
                 int worldX = (cx << 4) + x;
                 int worldZ = (cz << 4) + z;
-                int packed = pack(x, y - minY, z);
+                int packed = PositionBits.pack(x, y - minY, z);
 
                 if (!dead.get(packed) && !playerPlaced.get(packed)
                         && HOSTS.contains(world.getBlockAt(worldX, y, worldZ).getType())
@@ -610,8 +611,12 @@ final class FakeManager {
                 int y = (packed >> 8) + world.getMinHeight();
                 int z = (cz << 4) + ((packed >> 4) & 15);
 
-                if (buried(world, x, y, z, current.cover, occlusionCache, deadline) == 0) {
+                int state = buried(world, x, y, z, current.cover, occlusionCache, deadline);
+                if (state == 0) {
                     exposed.add(packed);
+                } else if (state == BUDGET_EXHAUSTED) {
+                    task.cursor--;
+                    break;
                 }
             }
 
