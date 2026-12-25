@@ -1190,6 +1190,12 @@ final class FakeManager {
                 }
 
                 if (task.scanX > radius) {
+                    // The center host may also have been changed while this
+                    // multi-tick verification was in progress.
+                    if (!HOSTS.contains(world.getBlockAt(task.centerX, task.centerY,
+                            task.centerZ).getType())) {
+                        exposed.add(task.activePacked);
+                    }
                     task.scanning = false;
                     task.cursor++;
                 }
