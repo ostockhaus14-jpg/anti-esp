@@ -1420,7 +1420,7 @@ final class FakeManager {
     private BitSet readBits(Chunk chunk, NamespacedKey compactKey, NamespacedKey legacyKey) {
         PersistentDataContainer pdc = chunk.getPersistentDataContainer();
         byte[] compact = pdc.get(compactKey, PersistentDataType.BYTE_ARRAY);
-        if (compact != null) return BitSet.valueOf(compact);
+        if (compact != null) return PositionBits.decode(compact);
 
         int[] legacy = pdc.get(legacyKey, PersistentDataType.INTEGER_ARRAY);
         if (legacy == null || legacy.length == 0) return new BitSet();
