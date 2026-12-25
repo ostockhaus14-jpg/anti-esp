@@ -54,6 +54,7 @@ final class FakeManager {
         int chunkZ;
         int[] positions;
         int cursor;
+        boolean rescanAfterGeneration;
         final List<Integer> hit = new ArrayList<>();
 
         ChangeTask(Change change, int radius) {
@@ -713,8 +714,14 @@ final class FakeManager {
             // A chunk that is still being generated must be scanned after generation
             // finishes, otherwise later fake candidates could escape this change.
             GenerationTask generation = generationTasks.get(id);
-            if (task.positions == null && (generation != null || hasPendingRequest(id))) {
+            boolean pendingRequest = hasPendingRequest(id);
+            if (task.positions == null && (generation != null || pendingRequest)) {
                 return false;
+            }
+            if (task.positions != null && (generation != null || pendingRequest)) {
+                // A request can start generation after this task took its snapshot.
+                // Remember that fact even if generation finishes before this scan does.
+                task.rescanAfterGeneration = true;
             }
 
             ChunkData data = chunks.get(id);
@@ -760,10 +767,12 @@ final class FakeManager {
 
             // If generation began while this chunk was being scanned, take a fresh
             // snapshot after it completes rather than missing its newly added fakes.
-            if (generationTasks.containsKey(id)) {
+            if (task.rescanAfterGeneration || generationTasks.containsKey(id)
+                    || hasPendingRequest(id)) {
                 task.positions = null;
                 task.cursor = 0;
                 task.hit.clear();
+                task.rescanAfterGeneration = false;
                 return false;
             }
 
