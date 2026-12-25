@@ -426,6 +426,7 @@ final class FakeManager {
                 Map<Position, BlockData> realBlocks = new HashMap<>();
 
                 for (int packed : data.fakes.keySet()) {
+                    if (System.nanoTime() >= deadline) break;
                     if (revealed.get(packed)) continue;
 
                     int bx = (cx << 4) + (packed & 15);
@@ -468,11 +469,6 @@ final class FakeManager {
                     int by = (packed >> 8) + world.getMinHeight();
                     int bz = (cz << 4) + ((packed >> 4) & 15);
                     if (near(x, y, z, bx, by, bz, radius)) hit.add(packed);
-
-                    if (System.nanoTime() >= deadline) {
-                        if (!hit.isEmpty()) kill(world, cx, cz, data, hit);
-                        return false;
-                    }
                 }
 
                 if (!hit.isEmpty()) kill(world, cx, cz, data, hit);
@@ -544,6 +540,7 @@ final class FakeManager {
             Map<Position, BlockData> realBlocks = new HashMap<>();
 
             for (int packed : data.fakes.keySet()) {
+                if (revealed.get(packed)) continue;
                 revealed.set(packed);
                 int x = (cx << 4) + (packed & 15);
                 int y = (packed >> 8) + currentWorld.getMinHeight();
