@@ -35,6 +35,7 @@ final class FakeManager {
         final Set<UUID> viewers = new HashSet<>();
         // Ein Spieler, der einen Fake aus der Naehe gesehen hat, bekommt ihn nicht erneut.
         final Map<UUID, BitSet> revealed = new HashMap<>();
+        boolean generated;
     }
 
     private record ChunkId(UUID world, long key) {}
@@ -54,6 +55,51 @@ final class FakeManager {
         }
     }
 
+    /** Laeuft schrittweise, damit eine Chunk-Generierung keinen langen Tick blockiert. */
+    private static final class GenerationTask {
+        final ChunkId id;
+        final int cx;
+        final int cz;
+        final Settings settings;
+        final BitSet dead;
+        final BitSet playerPlaced;
+        final long chunkSeed;
+
+        int clusterIndex;
+        SplittableRandom random;
+        boolean clusterReady;
+        int x;
+        int z;
+        int y;
+        int top;
+        int size;
+        int attempt;
+
+        boolean scanning;
+        int candidateX;
+        int candidateY;
+        int candidateZ;
+        Material candidateMaterial;
+        int candidateFacing;
+        int scanX;
+        int scanY;
+        int scanZ;
+        int checkedBlocks;
+
+        GenerationTask(ChunkId id, int cx, int cz, Settings settings,
+                       BitSet dead, BitSet playerPlaced, long chunkSeed) {
+            this.id = id;
+            this.cx = cx;
+            this.cz = cz;
+            this.settings = settings;
+            this.dead = dead;
+            this.playerPlaced = playerPlaced;
+            this.chunkSeed = chunkSeed;
+        }
+    }
+
+    private record TilePacket(Location location, BlockData blockData, TileState state) {}
+
     private final AntiEspPlugin plugin;
     // Legacy-Keys werden einmalig in kompakte Bitsets migriert.
     private final NamespacedKey legacyDeadKey;
@@ -64,6 +110,8 @@ final class FakeManager {
     private final Map<ChunkId, ChunkData> chunks = new HashMap<>();
     private final ArrayDeque<Request> queue = new ArrayDeque<>();
     private final Set<Request> pendingRequests = new HashSet<>();
+    private final ArrayDeque<GenerationTask> generationQueue = new ArrayDeque<>();
+    private final Map<ChunkId, GenerationTask> generationTasks = new HashMap<>();
     private final ArrayDeque<Verification> verifyQueue = new ArrayDeque<>();
     private final Set<ChunkId> pendingVerifications = new HashSet<>();
     private final PriorityQueue<ScheduledVerification> verifySchedule =
