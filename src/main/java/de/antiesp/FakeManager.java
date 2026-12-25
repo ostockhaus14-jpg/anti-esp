@@ -172,6 +172,7 @@ final class FakeManager {
 
     private final Map<ChunkId, ChunkData> chunks = new HashMap<>();
     private final Map<UUID, Set<ChunkId>> bypassedChunks = new HashMap<>();
+    private final Set<UUID> bypassScanComplete = new HashSet<>();
     private final Map<UUID, PlayerPosition> lastRevealPositions = new HashMap<>();
     private final ArrayDeque<Request> queue = new ArrayDeque<>();
     private final Set<Request> pendingRequests = new HashSet<>();
@@ -829,6 +830,10 @@ final class FakeManager {
             return;
         }
 
+        // A permission revocation invalidates the one-time bypass scan. Any old
+        // bypassed chunks are restored by the reverse index below.
+        bypassScanComplete.remove(playerId);
+
         if (!settings.containsKey(player.getWorld().getEnvironment())) {
             lastRevealPositions.remove(playerId);
             return;
@@ -956,6 +961,7 @@ final class FakeManager {
 
     private void restoreForPlayer(Player player, long deadline) {
         UUID playerId = player.getUniqueId();
+        if (bypassScanComplete.contains(playerId)) return;
         World currentWorld = player.getWorld();
 
         // Nur tatsaechlich an diesen Client gesendete Chunks durchsuchen.
@@ -1008,6 +1014,10 @@ final class FakeManager {
             // interrupted pass, the revealed BitSet lets the next tick resume.
             markBypassed(playerId, id, data);
         }
+
+        // New chunks are registered in send() as they load, so a complete scan
+        // only needs to run once until the permission is revoked again.
+        bypassScanComplete.add(playerId);
     }
 
     private void refreshAfterBypass(Player player, long deadline) {
@@ -1223,6 +1233,7 @@ final class FakeManager {
     void forgetPlayer(UUID player) {
         lastRevealPositions.remove(player);
         bypassedChunks.remove(player);
+        bypassScanComplete.remove(player);
         Iterator<Map.Entry<ChunkId, ChunkData>> iterator = chunks.entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<ChunkId, ChunkData> entry = iterator.next();
@@ -1335,6 +1346,7 @@ final class FakeManager {
 
         chunks.clear();
         bypassedChunks.clear();
+        bypassScanComplete.clear();
         lastRevealPositions.clear();
         queue.clear();
         pendingRequests.clear();
