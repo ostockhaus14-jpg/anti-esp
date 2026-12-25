@@ -10,6 +10,7 @@ final class PositionBits {
     static final int MAX_Y_OFFSET = 4095;
     static final int MAX_PACKED_POSITION = (MAX_Y_OFFSET << 8) | 255;
     static final int MAX_BITSET_BYTES = (MAX_PACKED_POSITION >>> 3) + 1;
+    static final int MAX_LEGACY_ENTRIES = MAX_PACKED_POSITION + 1;
 
     private PositionBits() {}
 
@@ -53,7 +54,11 @@ final class PositionBits {
     static BitSet fromLegacy(int[] positions) {
         BitSet bits = new BitSet();
         if (positions == null) return bits;
-        for (int position : positions) {
+        // There cannot be more unique valid positions than the packed range.
+        // Ignore excess entries to bound migration time if legacy data is malformed.
+        int limit = Math.min(positions.length, MAX_LEGACY_ENTRIES);
+        for (int i = 0; i < limit; i++) {
+            int position = positions[i];
             if (position >= 0 && position <= MAX_PACKED_POSITION) bits.set(position);
         }
         return bits;
