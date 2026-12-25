@@ -1,5 +1,6 @@
 package de.antiesp;
 
+import java.util.Arrays;
 import java.util.BitSet;
 
 /** Compacte, rueckwaertskompatible Speicherung von Chunk-Blockpositionen. */
@@ -8,6 +9,7 @@ final class PositionBits {
     // prevents corrupted legacy PDC values from allocating enormous BitSets.
     static final int MAX_Y_OFFSET = 4095;
     static final int MAX_PACKED_POSITION = (MAX_Y_OFFSET << 8) | 255;
+    static final int MAX_BITSET_BYTES = (MAX_PACKED_POSITION >>> 3) + 1;
 
     private PositionBits() {}
 
@@ -32,11 +34,20 @@ final class PositionBits {
     }
 
     static BitSet decode(byte[] bytes) {
-        return bytes == null ? new BitSet() : BitSet.valueOf(bytes);
+        if (bytes == null || bytes.length == 0) return new BitSet();
+
+        // PDC data is persisted in world files. Never trust its size if a chunk
+        // was edited by another plugin or became corrupted.
+        int length = Math.min(bytes.length, MAX_BITSET_BYTES);
+        return BitSet.valueOf(length == bytes.length
+                ? bytes : Arrays.copyOf(bytes, length));
     }
 
     static byte[] encode(BitSet bits) {
-        return bits == null ? new byte[0] : bits.toByteArray();
+        if (bits == null || bits.isEmpty()) return new byte[0];
+        byte[] encoded = bits.toByteArray();
+        return encoded.length <= MAX_BITSET_BYTES
+                ? encoded : Arrays.copyOf(encoded, MAX_BITSET_BYTES);
     }
 
     static BitSet fromLegacy(int[] positions) {
