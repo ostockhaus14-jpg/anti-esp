@@ -1139,6 +1139,12 @@ final class FakeManager {
                     int y = PositionBits.yOffset(packed) + world.getMinHeight();
                     int z = (cz << 4) + PositionBits.localZ(packed);
 
+                    if (!HOSTS.contains(world.getBlockAt(x, y, z).getType())) {
+                        exposed.add(packed);
+                        task.cursor++;
+                        continue;
+                    }
+
                     if (!scanAreaLoaded(world, x, y, z, radius)) {
                         // A missing neighboring chunk is unknown, not an exposed fake.
                         task.cursor++;
