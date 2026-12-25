@@ -1165,6 +1165,8 @@ final class FakeManager {
     }
 
     void forgetPlayer(UUID player) {
+        lastRevealPositions.remove(player);
+        bypassedChunks.remove(player);
         Iterator<Map.Entry<ChunkId, ChunkData>> iterator = chunks.entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<ChunkId, ChunkData> entry = iterator.next();
