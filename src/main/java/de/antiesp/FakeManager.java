@@ -17,7 +17,7 @@ import org.bukkit.persistence.PersistentDataType;
  * die Fake-Block-Logik veraendert.
  */
 final class FakeManager {
-    private static final int UNKNOWN = -1;
+    private static final int UNKNOWN = -1;\n    private static final int BUDGET_EXHAUSTED = -2;
     private static final Set<String> FORBIDDEN = Set.of("BARRIER", "BEDROCK", "COMMAND_BLOCK",
             "CHAIN_COMMAND_BLOCK", "REPEATING_COMMAND_BLOCK", "STRUCTURE_BLOCK", "STRUCTURE_VOID",
             "JIGSAW", "LIGHT", "END_PORTAL_FRAME", "END_PORTAL", "NETHER_PORTAL", "END_GATEWAY",
@@ -299,7 +299,7 @@ final class FakeManager {
         for (int dx = -radius; dx <= radius; dx++) {
             for (int dy = -radius; dy <= radius; dy++) {
                 for (int dz = -radius; dz <= radius; dz++) {
-                    if ((++checked & 63) == 0 && System.nanoTime() >= deadline) return UNKNOWN;
+                    if ((++checked & 63) == 0 && System.nanoTime() >= deadline) return BUDGET_EXHAUSTED;
 
                     int bx = x + dx;
                     int by = y + dy;
