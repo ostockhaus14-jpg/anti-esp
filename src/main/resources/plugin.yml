@@ -1,0 +1,14 @@
+name: AntiESP
+version: 1.0.0
+main: de.antiesp.AntiEspPlugin
+api-version: '1.21.10'
+commands:
+  antiesp:
+    description: Reload und Statistik
+    usage: /antiesp <reload|stats>
+    permission: antiesp.admin
+permissions:
+  antiesp.admin:
+    default: op
+  antiesp.bypass:
+    default: false
