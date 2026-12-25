@@ -33,9 +33,12 @@ final class Listeners implements Listener {
     @EventHandler public void chunk(ChunkUnloadEvent e) { m.unload(e.getChunk()); }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onBreak(BlockBreakEvent e) { m.changed(e.getBlock()); }
+    public void onBreak(BlockBreakEvent e) {
+        m.unplaced(e.getBlock());
+        m.changed(e.getBlock());
+    }
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onPlace(BlockPlaceEvent e) { m.changed(e.getBlock()); }
+    public void onPlace(BlockPlaceEvent e) { m.placed(e.getBlock()); }
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBurn(BlockBurnEvent e) { m.changed(e.getBlock()); }
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -70,7 +73,10 @@ final class Listeners implements Listener {
         m.changed(piston);
         for (Block b : blocks) {
             m.changed(b);
-            m.changed(b.getRelative(dir));
+            m.placed(b);
+            Block destination = b.getRelative(dir);
+            m.changed(destination);
+            m.placed(destination);
         }
     }
 }
