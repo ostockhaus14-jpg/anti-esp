@@ -38,7 +38,7 @@ final class Listeners implements Listener {
         manager.forgetPlayer(event.getPlayer().getUniqueId());
     }
 
-    @EventHandler(ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onChunkUnload(ChunkUnloadEvent event) {
         manager.unload(event.getChunk());
     }
@@ -91,12 +91,15 @@ final class Listeners implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBucketEmpty(PlayerBucketEmptyEvent event) {
-        removed(event.getBlock());
+        // The block involved may be the clicked/source block; do not clear a
+        // player-placement marker unless an actual block-removal event confirms it.
+        manager.changed(event.getBlock());
+        manager.changed(event.getBlockClicked().getRelative(event.getBlockFace()));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBucketFill(PlayerBucketFillEvent event) {
-        removed(event.getBlock());
+        manager.changed(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
