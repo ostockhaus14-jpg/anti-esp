@@ -45,5 +45,5 @@ The plugin is created at `target/AntiESP.jar`. GitHub Actions runs the same buil
 
 ## Known limitations
 
-- CI also starts a real Paper 1.21.10 server, verifies that AntiESP enables, and runs `/antiesp stats`. This smoke test does not simulate connected players, chunk movement, piston movement, or actual fake-block discovery in gameplay.
+- CI also starts a real Paper 1.21.10 server, verifies that AntiESP enables and creates its default config, then runs `/antiesp stats` and `/antiesp reload`. This smoke test does not simulate connected players, chunk movement, piston movement, or actual fake-block discovery in gameplay.
 - World edits performed by third-party plugins without Bukkit block events may not be detected immediately; the periodic verifier catches exposed fakes and host-material changes later.
