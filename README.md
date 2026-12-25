@@ -33,4 +33,4 @@ The resulting plugin is `target/AntiESP.jar`. GitHub Actions runs the same build
 - `secret` is generated on first start. Keep it stable to keep fake positions deterministic across restarts.
 - Each enabled environment has its own `cover` and `clusters` values.
 - The plugin enforces safe limits for distances, cover depth, cluster count, and per-tick work settings.
-- Fake blocks are only generated over the natural host materials listed in `FakeManager`; player-built blocks are not selected as hosts.
+- Candidate host materials are listed in `FakeManager`. Blocks placed or moved after the plugin starts are recorded in chunk data and excluded. Existing player builds from before installation cannot be reliably distinguished from natural terrain and may still be selected if they are made from a host material and fully enclosed.
