@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: antiesp-${{ github.ref }}
+  group: antiesp-\${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -50,21 +50,21 @@ jobs:
 
           PAPER_VERSION='1.21.10'
           USER_AGENT='AntiESP-CI/1.0 (https://github.com/ostockhaus14-jpg/anti-esp)'
-          BUILDS_URL="https://fill.papermc.io/v3/projects/paper/versions/${PAPER_VERSION}/builds"
+          BUILDS_URL="https://fill.papermc.io/v3/projects/paper/versions/\${PAPER_VERSION}/builds"
 
           BUILDS="$(curl --fail --silent --show-error --location \
-            -H "User-Agent: ${USER_AGENT}" "${BUILDS_URL}")"
-          PAPER_URL="$(jq -r 'first(.[] | select(.channel == "STABLE") | .downloads."server:default".url) // "null"' <<< "${BUILDS}")"
-          PAPER_SHA256="$(jq -r 'first(.[] | select(.channel == "STABLE") | .downloads."server:default".checksums.sha256) // "null"' <<< "${BUILDS}")"
+            -H "User-Agent: \${USER_AGENT}" "\${BUILDS_URL}")"
+          PAPER_URL="$(jq -r 'first(.[] | select(.channel == "STABLE") | .downloads."server:default".url) // "null"' <<< "\${BUILDS}")"
+          PAPER_SHA256="$(jq -r 'first(.[] | select(.channel == "STABLE") | .downloads."server:default".checksums.sha256) // "null"' <<< "\${BUILDS}")"
 
-          test "${PAPER_URL}" != "null"
-          test "${PAPER_SHA256}" != "null"
+          test "\${PAPER_URL}" != "null"
+          test "\${PAPER_SHA256}" != "null"
 
           mkdir -p .paper-smoke/plugins
           curl --fail --silent --show-error --location \
-            -H "User-Agent: ${USER_AGENT}" \
-            "${PAPER_URL}" -o .paper-smoke/paper.jar
-          echo "${PAPER_SHA256}  .paper-smoke/paper.jar" | sha256sum --check
+            -H "User-Agent: \${USER_AGENT}" \
+            "\${PAPER_URL}" -o .paper-smoke/paper.jar
+          echo "\${PAPER_SHA256}  .paper-smoke/paper.jar" | sha256sum --check
 
           cp target/AntiESP.jar .paper-smoke/plugins/AntiESP.jar
           printf 'eula=true\n' > .paper-smoke/eula.txt
@@ -81,18 +81,7 @@ jobs:
           printf 'antiesp stats\nantiesp reload\nantiesp stats\nstop\n' | timeout 120s java -Xms512M -Xmx1G -jar paper.jar --nogui > paper.log 2>&1
           cat paper.log
           test -f plugins/AntiESP/config.yml
-          grep -Eq '^secret: -?[1-9][0-9]*
-          grep -Fq 'AntiESP neu geladen.' paper.log
-          grep -Fq 'AntiESP:' paper.log
-
-      - name: Upload plugin jar
-        uses: actions/upload-artifact@v7
-        with:
-          name: AntiESP-${{ github.sha }}
-          path: target/AntiESP.jar
-          if-no-files-found: error
-          retention-days: 14
- plugins/AntiESP/config.yml
+          grep -Eq '^secret: -?[1-9][0-9]*$' plugins/AntiESP/config.yml
           grep -Fq 'AntiESP wurde aktiviert' paper.log
           grep -Fq 'AntiESP neu geladen.' paper.log
           grep -Fq 'AntiESP:' paper.log
@@ -100,7 +89,7 @@ jobs:
       - name: Upload plugin jar
         uses: actions/upload-artifact@v7
         with:
-          name: AntiESP-${{ github.sha }}
+          name: AntiESP-\${{ github.sha }}
           path: target/AntiESP.jar
           if-no-files-found: error
           retention-days: 14
