@@ -41,6 +41,7 @@ final class FakeManager {
     private record Request(UUID player, UUID world, int cx, int cz) {}
     private record Change(UUID world, int x, int y, int z) {}
     private record Settings(int cover, int clusters) {}
+    private record PlayerPosition(UUID world, int x, int y, int z) {}
 
     /** Fortschritt einer Welt-Aenderung bleibt erhalten, wenn das Tick-Budget endet. */
     private static final class ChangeTask {
@@ -158,6 +159,8 @@ final class FakeManager {
     private final NamespacedKey placedBitsKey;
 
     private final Map<ChunkId, ChunkData> chunks = new HashMap<>();
+    private final Map<UUID, Set<ChunkId>> bypassedChunks = new HashMap<>();
+    private final Map<UUID, PlayerPosition> lastRevealPositions = new HashMap<>();
     private final ArrayDeque<Request> queue = new ArrayDeque<>();
     private final Set<Request> pendingRequests = new HashSet<>();
     private final ArrayDeque<GenerationTask> generationQueue = new ArrayDeque<>();
@@ -288,11 +291,11 @@ final class FakeManager {
         data.viewers.add(request.player);
 
         if (player.hasPermission("antiesp.bypass")) {
-            data.bypassedViewers.add(request.player);
+            markBypassed(request.player, id, data);
             return;
         }
 
-        data.bypassedViewers.remove(request.player);
+        unmarkBypassed(request.player, id, data);
         if (!data.generated) {
             scheduleGeneration(id, world, request.cx, request.cz, settingsForWorld, data);
             return;
@@ -508,13 +511,15 @@ final class FakeManager {
     private void sendFakeStates(Player player, World world, int cx, int cz, ChunkData data) {
         // Permissions may change while a chunk is being generated. Never send
         // a delayed fake-block packet to a player who currently has bypass.
+        UUID playerId = player.getUniqueId();
+        ChunkId id = new ChunkId(world.getUID(), Chunk.getChunkKey(cx, cz));
         if (player.hasPermission("antiesp.bypass")) {
-            data.bypassedViewers.add(player.getUniqueId());
+            markBypassed(playerId, id, data);
             return;
         }
-        data.bypassedViewers.remove(player.getUniqueId());
+        unmarkBypassed(playerId, id, data);
 
-        BitSet revealed = data.revealed.computeIfAbsent(player.getUniqueId(), ignored -> new BitSet());
+        BitSet revealed = data.revealed.computeIfAbsent(playerId, ignored -> new BitSet());
         Location eye = player.getEyeLocation();
         int playerX = eye.getBlockX();
         int playerY = eye.getBlockY();
@@ -791,21 +796,29 @@ final class FakeManager {
     }
 
     private void revealAround(Player player, long deadline) {
+        UUID playerId = player.getUniqueId();
         if (player.hasPermission("antiesp.bypass")) {
+            lastRevealPositions.remove(playerId);
             restoreForPlayer(player, deadline);
             return;
         }
 
         if (player.getGameMode() == GameMode.SPECTATOR
-                || !settings.containsKey(player.getWorld().getEnvironment())) return;
+                || !settings.containsKey(player.getWorld().getEnvironment())) {
+            lastRevealPositions.remove(playerId);
+            return;
+        }
 
         refreshAfterBypass(player, deadline);
         World world = player.getWorld();
-        UUID playerId = player.getUniqueId();
         Location eye = player.getEyeLocation();
         int x = eye.getBlockX();
         int y = eye.getBlockY();
         int z = eye.getBlockZ();
+
+        PlayerPosition current = new PlayerPosition(world.getUID(), x, y, z);
+        PlayerPosition previous = lastRevealPositions.put(playerId, current);
+        if (current.equals(previous)) return;
 
         int minChunkX = (x - revealDistance) >> 4;
         int maxChunkX = (x + revealDistance) >> 4;
@@ -907,9 +920,11 @@ final class FakeManager {
         for (long key : player.getSentChunkKeys()) {
             if (System.nanoTime() >= deadline) return;
 
-            ChunkData data = chunks.get(new ChunkId(currentWorld.getUID(), key));
-            if (data == null || !data.viewers.contains(playerId)) continue;
-            data.bypassedViewers.add(playerId);
+            ChunkId id = new ChunkId(currentWorld.getUID(), key);
+            ChunkData data = chunks.get(id);
+            if (data == null || !data.viewers.contains(playerId)
+                    || data.bypassedViewers.contains(playerId)) continue;
+            markBypassed(playerId, id, data);
 
             int cx = (int) key;
             int cz = (int) (key >> 32);
@@ -944,21 +959,30 @@ final class FakeManager {
 
     private void refreshAfterBypass(Player player, long deadline) {
         UUID playerId = player.getUniqueId();
+        Set<ChunkId> tracked = bypassedChunks.get(playerId);
+        if (tracked == null || tracked.isEmpty()) return;
+
         World world = player.getWorld();
+        Iterator<ChunkId> iterator = tracked.iterator();
+        while (iterator.hasNext() && System.nanoTime() < deadline) {
+            ChunkId id = iterator.next();
+            if (!id.world.equals(world.getUID())) continue;
 
-        for (long key : player.getSentChunkKeys()) {
-            if (System.nanoTime() >= deadline) return;
-
-            ChunkId id = new ChunkId(world.getUID(), key);
             ChunkData data = chunks.get(id);
             if (data == null || !data.viewers.contains(playerId)
-                    || !data.bypassedViewers.remove(playerId)) continue;
+                    || !player.isChunkSent(id.key)
+                    || !world.isChunkLoaded((int) id.key, (int) (id.key >> 32))) {
+                if (data != null) data.bypassedViewers.remove(playerId);
+                iterator.remove();
+                continue;
+            }
 
+            data.bypassedViewers.remove(playerId);
             data.revealed.remove(playerId);
-            int cx = (int) key;
-            int cz = (int) (key >> 32);
-            if (!world.isChunkLoaded(cx, cz)) continue;
+            iterator.remove();
 
+            int cx = (int) id.key;
+            int cz = (int) (id.key >> 32);
             Settings current = settings.get(world.getEnvironment());
             if (current == null) continue;
             if (!data.generated) {
@@ -967,6 +991,25 @@ final class FakeManager {
                 sendFakeStates(player, world, cx, cz, data);
             }
         }
+
+        if (tracked.isEmpty()) bypassedChunks.remove(playerId);
+    }
+
+    private void markBypassed(UUID playerId, ChunkId id, ChunkData data) {
+        data.bypassedViewers.add(playerId);
+        bypassedChunks.computeIfAbsent(playerId, ignored -> new HashSet<>()).add(id);
+    }
+
+    private void unmarkBypassed(UUID playerId, ChunkId id, ChunkData data) {
+        data.bypassedViewers.remove(playerId);
+        Set<ChunkId> tracked = bypassedChunks.get(playerId);
+        if (tracked == null) return;
+        tracked.remove(id);
+        if (tracked.isEmpty()) bypassedChunks.remove(playerId);
+    }
+
+    private void removeBypassedChunk(UUID playerId, ChunkId id, ChunkData data) {
+        unmarkBypassed(playerId, id, data);
     }
 
     // ---------- Verifikation in kleinen Zeitabschnitten ----------
@@ -1105,7 +1148,7 @@ final class FakeManager {
         if (data != null) {
             data.viewers.remove(player);
             data.revealed.remove(player);
-            data.bypassedViewers.remove(player);
+            removeBypassedChunk(player, id, data);
             if (data.viewers.isEmpty()) {
                 chunks.remove(id);
                 removeVerification(id);
@@ -1128,7 +1171,7 @@ final class FakeManager {
             ChunkData data = entry.getValue();
             data.viewers.remove(player);
             data.revealed.remove(player);
-            data.bypassedViewers.remove(player);
+            removeBypassedChunk(player, entry.getKey(), data);
             if (data.viewers.isEmpty()) {
                 removeVerification(entry.getKey());
                 removeGeneration(entry.getKey());
@@ -1153,7 +1196,12 @@ final class FakeManager {
         long key = chunk.getChunkKey();
         ChunkId id = new ChunkId(worldId, key);
 
-        chunks.remove(id);
+        ChunkData unloaded = chunks.remove(id);
+        if (unloaded != null) {
+            for (UUID viewer : new ArrayList<>(unloaded.viewers)) {
+                removeBypassedChunk(viewer, id, unloaded);
+            }
+        }
         removeVerification(id);
         removeGeneration(id);
         queue.removeIf(request -> {
@@ -1222,6 +1270,8 @@ final class FakeManager {
         });
 
         chunks.clear();
+        bypassedChunks.clear();
+        lastRevealPositions.clear();
         queue.clear();
         pendingRequests.clear();
         generationQueue.clear();
