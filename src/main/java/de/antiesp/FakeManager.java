@@ -27,13 +27,14 @@ final class FakeManager {
             "REINFORCED_DEEPSLATE", "TRIAL_SPAWNER", "VAULT", "BUDDING_AMETHYST",
             "TEST_BLOCK", "TEST_INSTANCE_BLOCK", "PETRIFIED_OAK_SLAB");
 
-    // Nur natuerliches Gelaende wird optisch ersetzt, nie Spielerbauten.
+    // Kandidaten sind natuerlich wirkende Host-Bloecke; markierte Player-Placements werden ausgelassen.
     private static final Set<Material> HOSTS = EnumSet.of(Material.STONE, Material.DEEPSLATE,
             Material.GRANITE, Material.DIORITE, Material.ANDESITE, Material.TUFF, Material.DIRT,
             Material.NETHERRACK, Material.BASALT, Material.BLACKSTONE, Material.END_STONE);
 
     private final AntiEspPlugin plugin;
     private final NamespacedKey deadKey;
+    private final NamespacedKey placedKey;
     private final Map<ChunkId, ChunkData> chunks = new HashMap<>();
     private final ArrayDeque<Request> queue = new ArrayDeque<>();
     private final Set<Request> pendingRequests = new HashSet<>();
@@ -49,6 +50,7 @@ final class FakeManager {
     FakeManager(AntiEspPlugin plugin) {
         this.plugin = plugin;
         this.deadKey = new NamespacedKey(plugin, "dead");
+        this.placedKey = new NamespacedKey(plugin, "placed");
         loadSettings();
     }
 
@@ -156,8 +158,12 @@ final class FakeManager {
         ChunkData data = new ChunkData();
         if (palette.isEmpty()) return data;
         Set<Integer> dead = new HashSet<>();
-        for (int i : w.getChunkAt(cx, cz).getPersistentDataContainer()
-                .getOrDefault(deadKey, PersistentDataType.INTEGER_ARRAY, new int[0])) dead.add(i);
+        Set<Integer> playerPlaced = new HashSet<>();
+        var chunkData = w.getChunkAt(cx, cz).getPersistentDataContainer();
+        for (int i : chunkData.getOrDefault(deadKey, PersistentDataType.INTEGER_ARRAY, new int[0]))
+            dead.add(i);
+        for (int i : chunkData.getOrDefault(placedKey, PersistentDataType.INTEGER_ARRAY, new int[0]))
+            playerPlaced.add(i);
 
         long chunkSeed = secret ^ w.getUID().getMostSignificantBits()
                 ^ (Chunk.getChunkKey(cx, cz) * 0x9E3779B97F4A7C15L);
@@ -178,7 +184,8 @@ final class FakeManager {
                 if (x > 15 || y >= top) break;
                 int bx = (cx << 4) + x, bz = (cz << 4) + z;
                 int packed = ((y - minY) << 8) | (z << 4) | x;
-                if (!dead.contains(packed) && HOSTS.contains(w.getBlockAt(bx, y, bz).getType())
+                if (!dead.contains(packed) && !playerPlaced.contains(packed)
+                        && HOSTS.contains(w.getBlockAt(bx, y, bz).getType())
                         && buried(w, bx, y, bz, s.cover) == 1) {
                     BlockData bd = m.createBlockData();
                     if (bd instanceof Directional d) {
@@ -208,6 +215,43 @@ final class FakeManager {
     }
 
     // ---------- Aufdecken ----------
+
+    void placed(Block b) {
+        if (settings.containsKey(b.getWorld().getEnvironment()) && HOSTS.contains(b.getType())) {
+            int packed = pack(b);
+            var pdc = b.getChunk().getPersistentDataContainer();
+            int[] old = pdc.getOrDefault(placedKey, PersistentDataType.INTEGER_ARRAY, new int[0]);
+            for (int value : old) {
+                if (value == packed) {
+                    changed(b);
+                    return;
+                }
+            }
+            int[] all = Arrays.copyOf(old, old.length + 1);
+            all[old.length] = packed;
+            pdc.set(placedKey, PersistentDataType.INTEGER_ARRAY, all);
+        }
+        changed(b);
+    }
+
+    void unplaced(Block b) {
+        if (!settings.containsKey(b.getWorld().getEnvironment())) return;
+        int packed = pack(b);
+        var pdc = b.getChunk().getPersistentDataContainer();
+        int[] old = pdc.get(placedKey, PersistentDataType.INTEGER_ARRAY);
+        if (old == null) return;
+        int remaining = 0;
+        for (int value : old) if (value != packed) remaining++;
+        if (remaining == old.length) return;
+        if (remaining == 0) {
+            pdc.remove(placedKey);
+        } else {
+            int[] filtered = new int[remaining];
+            int index = 0;
+            for (int value : old) if (value != packed) filtered[index++] = value;
+            pdc.set(placedKey, PersistentDataType.INTEGER_ARRAY, filtered);
+        }
+    }
 
     void changed(Block b) {
         if (!settings.containsKey(b.getWorld().getEnvironment())) return;
@@ -336,7 +380,9 @@ final class FakeManager {
 
     private void restoreForPlayer(Player player) {
         UUID playerId = player.getUniqueId();
-        for (var entry : new ArrayList<>(chunks.entrySet())) {
+        Iterator<Map.Entry<ChunkId, ChunkData>> iterator = chunks.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
             ChunkData data = entry.getValue();
             if (!data.viewers.remove(playerId)) continue;
             ChunkId id = entry.getKey();
@@ -345,7 +391,7 @@ final class FakeManager {
             int cz = (int) (id.key >> 32);
             if (w != null && player.getWorld().equals(w) && w.isChunkLoaded(cx, cz))
                 restore(w, cx, cz, Set.of(playerId), data.fakes.keySet());
-            if (data.viewers.isEmpty()) chunks.remove(id);
+            if (data.viewers.isEmpty()) iterator.remove();
         }
     }
 
@@ -374,6 +420,13 @@ final class FakeManager {
         int fakes = chunks.values().stream().mapToInt(d -> d.fakes.size()).sum();
         return "AntiESP: " + chunks.size() + " Chunks, " + fakes + " Fakes, Warteschlange "
                 + queue.size() + ", Änderungen " + changeQueue.size();
+    }
+
+    private static int pack(Block block) {
+        int localX = block.getX() & 15;
+        int localZ = block.getZ() & 15;
+        return ((block.getY() - block.getWorld().getMinHeight()) << 8)
+                | (localZ << 4) | localX;
     }
 
     private static Block block(World w, int cx, int cz, int packed) {
