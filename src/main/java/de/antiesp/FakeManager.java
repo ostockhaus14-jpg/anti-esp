@@ -207,7 +207,7 @@ final class FakeManager {
             if (revealed.get(packed)) continue;
 
             int x = (request.cx << 4) + (packed & 15);
-            int y = (packed >> 8) + world.getMinHeight();
+            int y = PositionBits.yOffset(packed) + world.getMinHeight();
             int z = (request.cz << 4) + ((packed >> 4) & 15);
 
             if (near(playerX, playerY, playerZ, x, y, z, revealDistance)) {
@@ -499,9 +499,9 @@ final class FakeManager {
                          Collection<Integer> positions) {
         Map<Position, BlockData> realBlocks = new HashMap<>();
         for (int packed : positions) {
-            int x = (cx << 4) + (packed & 15);
+            int x = (cx << 4) + PositionBits.localX(packed);
             int y = (packed >> 8) + world.getMinHeight();
-            int z = (cz << 4) + ((packed >> 4) & 15);
+            int z = (cz << 4) + PositionBits.localZ(packed);
             Block block = world.getBlockAt(x, y, z);
 
             // Tile-Entities werden durch die normalen Server-Blockupdates versorgt.
@@ -738,11 +738,7 @@ final class FakeManager {
         int[] legacy = pdc.get(legacyKey, PersistentDataType.INTEGER_ARRAY);
         if (legacy == null || legacy.length == 0) return new BitSet();
 
-        BitSet migrated = new BitSet();
-        for (int position : legacy) {
-            if (position >= 0) migrated.set(position);
-        }
-
+        BitSet migrated = PositionBits.fromLegacy(legacy);
         writeBits(pdc, compactKey, migrated);
         pdc.remove(legacyKey);
         return migrated;
@@ -752,17 +748,13 @@ final class FakeManager {
         if (bits.isEmpty()) {
             pdc.remove(key);
         } else {
-            pdc.set(key, PersistentDataType.BYTE_ARRAY, bits.toByteArray());
+            pdc.set(key, PersistentDataType.BYTE_ARRAY, PositionBits.encode(bits));
         }
     }
 
     private static int pack(Block block) {
-        return pack(block.getX() & 15, block.getY() - block.getWorld().getMinHeight(),
-                block.getZ() & 15);
-    }
-
-    private static int pack(int localX, int yOffset, int localZ) {
-        return (yOffset << 8) | (localZ << 4) | localX;
+        return PositionBits.pack(block.getX() & 15,
+                block.getY() - block.getWorld().getMinHeight(), block.getZ() & 15);
     }
 
     private static boolean near(int x, int y, int z, int bx, int by, int bz, int radius) {
