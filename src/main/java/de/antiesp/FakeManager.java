@@ -629,6 +629,23 @@ final class FakeManager {
         });
     }
 
+    void refreshPlacementAfterUpdate(Block block) {
+        World world = block.getWorld();
+        int x = block.getX();
+        int y = block.getY();
+        int z = block.getZ();
+        plugin.getServer().getScheduler().runTask(plugin, () -> {
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) return;
+            Block current = world.getBlockAt(x, y, z);
+            if (HOSTS.contains(current.getType())) {
+                placed(current);
+            } else {
+                unplaced(current);
+                changed(current);
+            }
+        });
+    }
+
     void changed(Block block) {
         if (!settings.containsKey(block.getWorld().getEnvironment())) return;
 
