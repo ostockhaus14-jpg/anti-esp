@@ -163,6 +163,7 @@ final class FakeManager {
     private final Map<UUID, PlayerPosition> lastRevealPositions = new HashMap<>();
     private final ArrayDeque<Request> queue = new ArrayDeque<>();
     private final Set<Request> pendingRequests = new HashSet<>();
+    private final Map<ChunkId, Integer> pendingByChunk = new HashMap<>();
     private final ArrayDeque<GenerationTask> generationQueue = new ArrayDeque<>();
     private final Map<ChunkId, GenerationTask> generationTasks = new HashMap<>();
     private final ArrayDeque<Verification> verifyQueue = new ArrayDeque<>();
@@ -260,6 +261,7 @@ final class FakeManager {
         while (!queue.isEmpty() && System.nanoTime() < deadline) {
             Request request = queue.poll();
             pendingRequests.remove(request);
+            decrementPending(request);
             send(request);
         }
 
@@ -272,7 +274,11 @@ final class FakeManager {
         if (!settings.containsKey(world.getEnvironment())) return;
 
         Request request = new Request(player.getUniqueId(), world.getUID(), cx, cz);
-        if (pendingRequests.add(request)) queue.add(request);
+        if (pendingRequests.add(request)) {
+            queue.add(request);
+            ChunkId id = new ChunkId(world.getUID(), Chunk.getChunkKey(cx, cz));
+            pendingByChunk.merge(id, 1, Integer::sum);
+        }
     }
 
     private void send(Request request) {
@@ -788,11 +794,15 @@ final class FakeManager {
     }
 
     private boolean hasPendingRequest(ChunkId id) {
-        for (Request request : pendingRequests) {
-            if (request.world.equals(id.world)
-                    && Chunk.getChunkKey(request.cx, request.cz) == id.key) return true;
-        }
-        return false;
+        return pendingByChunk.getOrDefault(id, 0) > 0;
+    }
+
+    private void decrementPending(Request request) {
+        ChunkId id = new ChunkId(request.world, Chunk.getChunkKey(request.cx, request.cz));
+        Integer count = pendingByChunk.get(id);
+        if (count == null) return;
+        if (count <= 1) pendingByChunk.remove(id);
+        else pendingByChunk.put(id, count - 1);
     }
 
     private void revealAround(Player player, long deadline) {
@@ -1159,7 +1169,10 @@ final class FakeManager {
         queue.removeIf(request -> {
             boolean matches = request.player.equals(player) && request.world.equals(world.getUID())
                     && Chunk.getChunkKey(request.cx, request.cz) == key;
-            if (matches) pendingRequests.remove(request);
+            if (matches) {
+                pendingRequests.remove(request);
+                decrementPending(request);
+            }
             return matches;
         });
     }
@@ -1183,7 +1196,10 @@ final class FakeManager {
 
         queue.removeIf(request -> {
             boolean matches = request.player.equals(player);
-            if (matches) pendingRequests.remove(request);
+            if (matches) {
+                pendingRequests.remove(request);
+                decrementPending(request);
+            }
             return matches;
         });
     }
@@ -1209,7 +1225,10 @@ final class FakeManager {
         queue.removeIf(request -> {
             boolean matches = request.world.equals(worldId)
                     && Chunk.getChunkKey(request.cx, request.cz) == key;
-            if (matches) pendingRequests.remove(request);
+            if (matches) {
+                pendingRequests.remove(request);
+                decrementPending(request);
+            }
             return matches;
         });
     }
@@ -1276,6 +1295,7 @@ final class FakeManager {
         lastRevealPositions.clear();
         queue.clear();
         pendingRequests.clear();
+        pendingByChunk.clear();
         generationQueue.clear();
         generationTasks.clear();
         verifyQueue.clear();
