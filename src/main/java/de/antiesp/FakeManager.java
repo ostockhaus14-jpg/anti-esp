@@ -17,8 +17,6 @@ import org.bukkit.persistence.PersistentDataType;
  * die Fake-Block-Logik veraendert.
  */
 final class FakeManager {
-    private static final int UNKNOWN = -1;
-    private static final int BUDGET_EXHAUSTED = -2;
     private static final Set<String> FORBIDDEN = Set.of("BARRIER", "BEDROCK", "COMMAND_BLOCK",
             "CHAIN_COMMAND_BLOCK", "REPEATING_COMMAND_BLOCK", "STRUCTURE_BLOCK", "STRUCTURE_VOID",
             "JIGSAW", "LIGHT", "END_PORTAL_FRAME", "END_PORTAL", "NETHER_PORTAL", "END_GATEWAY",
@@ -49,6 +47,14 @@ final class FakeManager {
         final ChunkId id;
         final int[] positions;
         int cursor;
+        int activePacked;
+        int centerX;
+        int centerY;
+        int centerZ;
+        int scanX;
+        int scanY;
+        int scanZ;
+        boolean scanning;
 
         Verification(ChunkId id, int[] positions) {
             this.id = id;
@@ -65,6 +71,7 @@ final class FakeManager {
         final BitSet dead;
         final BitSet playerPlaced;
         final long chunkSeed;
+        final Map<Long, Boolean> occlusionCache = new HashMap<>();
 
         int clusterIndex;
         SplittableRandom random;
@@ -277,27 +284,29 @@ final class FakeManager {
      * durch einen einzigen grossen Schleifendurchlauf festhalten.
      */
     private void processGenerations(long deadline) {
-        while (!generationQueue.isEmpty() && System.nanoTime() < deadline) {
-            GenerationTask task = generationQueue.peek();
+        int tasksThisTick = generationQueue.size();
+        long sliceNanos = Math.min(400_000L, Math.max(50_000L, budgetNanos / 4L));
+
+        while (tasksThisTick-- > 0 && !generationQueue.isEmpty()
+                && System.nanoTime() < deadline) {
+            GenerationTask task = generationQueue.poll();
             ChunkData data = chunks.get(task.id);
             World world = Bukkit.getWorld(task.id.world);
 
             if (data == null || data.viewers.isEmpty() || world == null
                     || !world.isChunkLoaded(task.cx, task.cz)) {
-                generationQueue.poll();
                 generationTasks.remove(task.id);
                 if (data != null && data.viewers.isEmpty()) chunks.remove(task.id);
                 continue;
             }
 
-            boolean complete = advanceGeneration(task, data, world, deadline);
+            long taskDeadline = Math.min(deadline, System.nanoTime() + sliceNanos);
+            boolean complete = advanceGeneration(task, data, world, taskDeadline);
             if (!complete) {
-                generationQueue.poll();
                 generationQueue.addLast(task);
-                break;
+                continue;
             }
 
-            generationQueue.poll();
             generationTasks.remove(task.id);
             data.generated = true;
 
@@ -338,7 +347,16 @@ final class FakeManager {
                     continue;
                 }
 
-                if (!world.getBlockAt(bx, by, bz).getType().isOccluding()) {
+                long blockKey = coordinateKey(bx, by, bz);
+                Boolean opaque = task.occlusionCache.get(blockKey);
+                if (opaque == null) {
+                    opaque = world.getBlockAt(bx, by, bz).getType().isOccluding();
+                    // Keep the cache bounded to avoid memory growth on large cover settings.
+                    if (task.occlusionCache.size() < 8192) {
+                        task.occlusionCache.put(blockKey, opaque);
+                    }
+                }
+                if (!opaque) {
                     task.scanning = false;
                     continue;
                 }
@@ -355,6 +373,11 @@ final class FakeManager {
                 }
 
                 if (task.scanX > radius) {
+                    if (!HOSTS.contains(world.getBlockAt(task.candidateX, task.candidateY,
+                            task.candidateZ).getType())) {
+                        task.scanning = false;
+                        continue;
+                    }
                     BlockData blockData = task.candidateMaterial.createBlockData();
                     if (blockData instanceof Directional directional) {
                         BlockFace face = new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH,
@@ -496,41 +519,6 @@ final class FakeManager {
         }
     }
 
-    /**
-     * 1 = vollstaendig eingeschlossen, 0 = offen, UNKNOWN = Nachbarchunk fehlt,
-     * BUDGET_EXHAUSTED = Zeitbudget erreicht.
-     */
-    private int buried(World world, int x, int y, int z, int radius,
-                       Map<Long, Boolean> cache, long deadline) {
-        if (y - radius < world.getMinHeight() || y + radius >= world.getMaxHeight()) return 0;
-
-        for (int cx = (x - radius) >> 4; cx <= (x + radius) >> 4; cx++) {
-            for (int cz = (z - radius) >> 4; cz <= (z + radius) >> 4; cz++) {
-                if (!world.isChunkLoaded(cx, cz)) return UNKNOWN;
-            }
-        }
-
-        int checked = 0;
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dy = -radius; dy <= radius; dy++) {
-                for (int dz = -radius; dz <= radius; dz++) {
-                    if ((++checked & 63) == 0 && System.nanoTime() >= deadline) return BUDGET_EXHAUSTED;
-
-                    int bx = x + dx;
-                    int by = y + dy;
-                    int bz = z + dz;
-                    long key = coordinateKey(bx, by, bz);
-                    Boolean opaque = cache.get(key);
-                    if (opaque == null) {
-                        opaque = world.getBlockAt(bx, by, bz).getType().isOccluding();
-                        cache.put(key, opaque);
-                    }
-                    if (!opaque) return 0;
-                }
-            }
-        }
-        return 1;
-    }
 
     // ---------- Spieler- und Welt-Entdeckung ----------
 
@@ -623,9 +611,10 @@ final class FakeManager {
             for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
                 GenerationTask task = generationTasks.get(
                         new ChunkId(world.getUID(), Chunk.getChunkKey(cx, cz)));
-                if (task == null || !task.scanning) continue;
+                if (task == null) continue;
+                task.occlusionCache.remove(coordinateKey(x, y, z));
 
-                if (near(x, y, z, task.candidateX, task.candidateY,
+                if (task.scanning && near(x, y, z, task.candidateX, task.candidateY,
                         task.candidateZ, task.settings.cover)) {
                     // A scan may span several ticks; reject it if any scanned area changed.
                     task.scanning = false;
@@ -902,7 +891,8 @@ final class FakeManager {
             int cx = (int) task.id.key;
             int cz = (int) (task.id.key >> 32);
             if (!world.isChunkLoaded(cx, cz)) {
-                task.cursor = task.positions.length;
+                pendingVerifications.remove(task.id);
+                continue;
             }
 
             Settings current = settings.get(world.getEnvironment());
@@ -911,23 +901,68 @@ final class FakeManager {
                 continue;
             }
 
-            Map<Long, Boolean> occlusionCache = new HashMap<>();
             List<Integer> exposed = new ArrayList<>();
+            int radius = current.cover;
 
             while (task.cursor < task.positions.length && System.nanoTime() < deadline) {
-                int packed = task.positions[task.cursor++];
-                if (!data.fakes.containsKey(packed)) continue;
+                if (!task.scanning) {
+                    int packed = task.positions[task.cursor];
+                    if (!data.fakes.containsKey(packed)) {
+                        task.cursor++;
+                        continue;
+                    }
 
-                int x = (cx << 4) + (packed & 15);
-                int y = (packed >> 8) + world.getMinHeight();
-                int z = (cz << 4) + ((packed >> 4) & 15);
+                    int x = (cx << 4) + PositionBits.localX(packed);
+                    int y = PositionBits.yOffset(packed) + world.getMinHeight();
+                    int z = (cz << 4) + PositionBits.localZ(packed);
 
-                int state = buried(world, x, y, z, current.cover, occlusionCache, deadline);
-                if (state == 0) {
-                    exposed.add(packed);
-                } else if (state == BUDGET_EXHAUSTED) {
-                    task.cursor--;
-                    break;
+                    if (!scanAreaLoaded(world, x, y, z, radius)) {
+                        // A missing neighboring chunk is unknown, not an exposed fake.
+                        task.cursor++;
+                        continue;
+                    }
+
+                    task.activePacked = packed;
+                    task.centerX = x;
+                    task.centerY = y;
+                    task.centerZ = z;
+                    task.scanX = -radius;
+                    task.scanY = -radius;
+                    task.scanZ = -radius;
+                    task.scanning = true;
+                }
+
+                int bx = task.centerX + task.scanX;
+                int by = task.centerY + task.scanY;
+                int bz = task.centerZ + task.scanZ;
+
+                if (!world.isChunkLoaded(bx >> 4, bz >> 4)) {
+                    // Do not access blocks in chunks that unloaded during this scan.
+                    task.scanning = false;
+                    task.cursor++;
+                    continue;
+                }
+
+                if (!world.getBlockAt(bx, by, bz).getType().isOccluding()) {
+                    exposed.add(task.activePacked);
+                    task.scanning = false;
+                    task.cursor++;
+                    continue;
+                }
+
+                task.scanZ++;
+                if (task.scanZ > radius) {
+                    task.scanZ = -radius;
+                    task.scanY++;
+                    if (task.scanY > radius) {
+                        task.scanY = -radius;
+                        task.scanX++;
+                    }
+                }
+
+                if (task.scanX > radius) {
+                    task.scanning = false;
+                    task.cursor++;
                 }
             }
 
@@ -943,6 +978,7 @@ final class FakeManager {
             }
         }
     }
+
 
     // ---------- Verwaltung ----------
 
