@@ -210,6 +210,7 @@ final class FakeManager {
             send(request);
         }
 
+        processGenerations(deadline);
         scheduleDueVerifications();
         verifyNext(deadline);
     }
@@ -235,104 +236,243 @@ final class FakeManager {
         if (settingsForWorld == null) return;
 
         ChunkId id = new ChunkId(request.world, chunkKey);
-        ChunkData data = chunks.get(id);
-        if (data == null) {
-            data = generate(world, request.cx, request.cz, settingsForWorld);
-            chunks.put(id, data);
-            scheduleVerification(id, ticks + Math.max(1, verifyIntervalTicks));
-        }
-
+        ChunkData data = chunks.computeIfAbsent(id, ignored -> new ChunkData());
         data.viewers.add(request.player);
-        BitSet revealed = data.revealed.computeIfAbsent(request.player, ignored -> new BitSet());
 
-        Location eye = player.getEyeLocation();
-        int playerX = eye.getBlockX();
-        int playerY = eye.getBlockY();
-        int playerZ = eye.getBlockZ();
-
-        Map<Position, BlockData> outgoing = new HashMap<>();
-        for (Map.Entry<Integer, BlockData> entry : data.fakes.entrySet()) {
-            int packed = entry.getKey();
-            if (revealed.get(packed)) continue;
-
-            int x = (request.cx << 4) + (packed & 15);
-            int y = PositionBits.yOffset(packed) + world.getMinHeight();
-            int z = (request.cz << 4) + ((packed >> 4) & 15);
-
-            if (near(playerX, playerY, playerZ, x, y, z, revealDistance)) {
-                // Nur dieser Spieler sieht den echten Block. Andere Viewer behalten den Fake.
-                revealed.set(packed);
-                continue;
+        if (!data.generated) {
+            if (!generationTasks.containsKey(id)) {
+                GenerationTask task = createGenerationTask(id, world, request.cx, request.cz,
+                        settingsForWorld);
+                generationTasks.put(id, task);
+                generationQueue.add(task);
             }
-
-            outgoing.put(Position.block(x, y, z), entry.getValue());
+            return;
         }
 
-        if (!outgoing.isEmpty()) player.sendMultiBlockChange(outgoing);
+        sendFakeStates(player, world, request.cx, request.cz, data);
     }
 
-    // ---------- Erzeugung ----------
-
-    private ChunkData generate(World world, int cx, int cz, Settings settingsForWorld) {
-        ChunkData data = new ChunkData();
-        if (palette.isEmpty() || settingsForWorld.clusters <= 0) return data;
-
+    private GenerationTask createGenerationTask(ChunkId id, World world, int cx, int cz,
+                                                Settings settingsForWorld) {
         Chunk chunk = world.getChunkAt(cx, cz);
         BitSet dead = readBits(chunk, deadBitsKey, legacyDeadKey);
         BitSet playerPlaced = readBits(chunk, placedBitsKey, legacyPlacedKey);
 
         long chunkSeed = secret ^ world.getUID().getMostSignificantBits()
                 ^ (Chunk.getChunkKey(cx, cz) * 0x9E3779B97F4A7C15L);
-        int minY = world.getMinHeight();
-
-        // Viele Kandidaten teilen sich Nachbarbloecke. Der lokale Cache vermeidet
-        // wiederholte Bukkit-Blockabfragen innerhalb derselben Chunk-Generierung.
-        Map<Long, Boolean> occlusionCache = new HashMap<>();
-
-        for (int cluster = 0; cluster < settingsForWorld.clusters; cluster++) {
-            SplittableRandom random = new SplittableRandom(
-                    chunkSeed + cluster * 0x632BE59BD9B4E019L);
-
-            int x = random.nextInt(16);
-            int z = random.nextInt(16);
-            int top = world.getHighestBlockYAt((cx << 4) + x, (cz << 4) + z)
-                    - settingsForWorld.cover;
-            int bottom = minY + settingsForWorld.cover;
-            if (top <= bottom) continue;
-
-            int y = random.nextInt(bottom, top);
-            int size = 1 + random.nextInt(4);
-
-            for (int i = 0; i < size; i++) {
-                if (x > 15 || y >= top) break;
-
-                Material fakeMaterial = palette.get(random.nextInt(palette.size()));
-                int facing = random.nextInt(4);
-                int worldX = (cx << 4) + x;
-                int worldZ = (cz << 4) + z;
-                int packed = PositionBits.pack(x, y - minY, z);
-
-                if (!dead.get(packed) && !playerPlaced.get(packed)
-                        && HOSTS.contains(world.getBlockAt(worldX, y, worldZ).getType())
-                        && buried(world, worldX, y, worldZ, settingsForWorld.cover,
-                        occlusionCache, Long.MAX_VALUE) == 1) {
-                    BlockData blockData = fakeMaterial.createBlockData();
-                    if (blockData instanceof Directional directional) {
-                        BlockFace face = new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH,
-                                BlockFace.EAST, BlockFace.WEST}[facing];
-                        if (directional.getFaces().contains(face)) directional.setFacing(face);
-                    }
-                    data.fakes.put(packed, blockData);
-                }
-                x++;
-            }
-        }
-        return data;
+        return new GenerationTask(id, cx, cz, settingsForWorld, dead, playerPlaced, chunkSeed);
     }
 
     /**
-     * 1 = vollstaendig eingeschlossen, 0 = offen, UNKNOWN = ein Nachbarchunk
-     * fehlt oder das Zeitbudget wurde erreicht.
+     * Chunk-Erzeugung wird ueber mehrere Ticks verteilt. Auch die groesste
+     * Cover-Pruefung wird blockweise fortgesetzt und kann den Tick nicht mehr
+     * durch einen einzigen grossen Schleifendurchlauf festhalten.
+     */
+    private void processGenerations(long deadline) {
+        while (!generationQueue.isEmpty() && System.nanoTime() < deadline) {
+            GenerationTask task = generationQueue.peek();
+            ChunkData data = chunks.get(task.id);
+            World world = Bukkit.getWorld(task.id.world);
+
+            if (data == null || data.viewers.isEmpty() || world == null
+                    || !world.isChunkLoaded(task.cx, task.cz)) {
+                generationQueue.poll();
+                generationTasks.remove(task.id);
+                if (data != null && data.viewers.isEmpty()) chunks.remove(task.id);
+                continue;
+            }
+
+            boolean complete = advanceGeneration(task, data, world, deadline);
+            if (!complete) break;
+
+            generationQueue.poll();
+            generationTasks.remove(task.id);
+            data.generated = true;
+
+            if (!data.fakes.isEmpty()) {
+                scheduleVerification(task.id, ticks + Math.max(1, verifyIntervalTicks));
+                for (UUID viewerId : new ArrayList<>(data.viewers)) {
+                    Player viewer = Bukkit.getPlayer(viewerId);
+                    if (viewer != null && viewer.getWorld().equals(world)
+                            && viewer.isChunkSent(Chunk.getChunkKey(task.cx, task.cz))) {
+                        sendFakeStates(viewer, world, task.cx, task.cz, data);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Gibt true zurueck, sobald alle Cluster dieses Chunks fertig sind.
+     * Der aktuelle Kandidat und seine 3D-Cover-Pruefung bleiben zwischen
+     * Ticks erhalten.
+     */
+    private boolean advanceGeneration(GenerationTask task, ChunkData data,
+                                      World world, long deadline) {
+        if (palette.isEmpty() || task.settings.clusters <= 0) return true;
+
+        int radius = task.settings.cover;
+        int minY = world.getMinHeight();
+
+        while (System.nanoTime() < deadline) {
+            if (task.scanning) {
+                int bx = task.candidateX + task.scanX;
+                int by = task.candidateY + task.scanY;
+                int bz = task.candidateZ + task.scanZ;
+
+                if (!world.getBlockAt(bx, by, bz).getType().isOccluding()) {
+                    task.scanning = false;
+                    continue;
+                }
+
+                task.checkedBlocks++;
+                task.scanZ++;
+                if (task.scanZ > radius) {
+                    task.scanZ = -radius;
+                    task.scanY++;
+                    if (task.scanY > radius) {
+                        task.scanY = -radius;
+                        task.scanX++;
+                    }
+                }
+
+                if (task.scanX > radius) {
+                    BlockData blockData = task.candidateMaterial.createBlockData();
+                    if (blockData instanceof Directional directional) {
+                        BlockFace face = new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH,
+                                BlockFace.EAST, BlockFace.WEST}[task.candidateFacing];
+                        if (directional.getFaces().contains(face)) directional.setFacing(face);
+                    }
+
+                    int packed = PositionBits.pack(task.candidateX & 15,
+                            task.candidateY - minY, task.candidateZ & 15);
+                    data.fakes.put(packed, blockData);
+                    task.scanning = false;
+                }
+
+                if ((task.checkedBlocks & 31) == 0 && System.nanoTime() >= deadline) return false;
+                continue;
+            }
+
+            if (!task.clusterReady) {
+                if (task.clusterIndex >= task.settings.clusters) return true;
+
+                int cluster = task.clusterIndex++;
+                task.random = new SplittableRandom(
+                        task.chunkSeed + cluster * 0x632BE59BD9B4E019L);
+                task.x = task.random.nextInt(16);
+                task.z = task.random.nextInt(16);
+                task.top = world.getHighestBlockYAt((task.cx << 4) + task.x,
+                        (task.cz << 4) + task.z) - radius;
+
+                int bottom = minY + radius;
+                if (task.top <= bottom) continue;
+
+                task.y = task.random.nextInt(bottom, task.top);
+                task.size = 1 + task.random.nextInt(4);
+                task.attempt = 0;
+                task.clusterReady = true;
+            }
+
+            if (task.attempt >= task.size || task.x > 15) {
+                task.clusterReady = false;
+                continue;
+            }
+
+            // Random-Aufrufe bleiben in derselben Reihenfolge wie in Version 1.0.
+            Material fakeMaterial = palette.get(task.random.nextInt(palette.size()));
+            int facing = task.random.nextInt(4);
+            int localX = task.x++;
+            task.attempt++;
+
+            int worldX = (task.cx << 4) + localX;
+            int worldZ = (task.cz << 4) + task.z;
+            int packed = PositionBits.pack(localX, task.y - minY, task.z);
+
+            if (task.dead.get(packed) || task.playerPlaced.get(packed)
+                    || !HOSTS.contains(world.getBlockAt(worldX, task.y, worldZ).getType())
+                    || task.y - radius < minY || task.y + radius >= world.getMaxHeight()
+                    || !scanAreaLoaded(world, worldX, task.y, worldZ, radius)) {
+                continue;
+            }
+
+            task.candidateX = worldX;
+            task.candidateY = task.y;
+            task.candidateZ = worldZ;
+            task.candidateMaterial = fakeMaterial;
+            task.candidateFacing = facing;
+            task.scanX = -radius;
+            task.scanY = -radius;
+            task.scanZ = -radius;
+            task.scanning = true;
+            task.checkedBlocks = 0;
+        }
+
+        return false;
+    }
+
+    private boolean scanAreaLoaded(World world, int x, int y, int z, int radius) {
+        if (y - radius < world.getMinHeight() || y + radius >= world.getMaxHeight()) return false;
+
+        for (int cx = (x - radius) >> 4; cx <= (x + radius) >> 4; cx++) {
+            for (int cz = (z - radius) >> 4; cz <= (z + radius) >> 4; cz++) {
+                if (!world.isChunkLoaded(cx, cz)) return false;
+            }
+        }
+        return true;
+    }
+
+    private void sendFakeStates(Player player, World world, int cx, int cz, ChunkData data) {
+        BitSet revealed = data.revealed.computeIfAbsent(player.getUniqueId(), ignored -> new BitSet());
+        Location eye = player.getEyeLocation();
+        int playerX = eye.getBlockX();
+        int playerY = eye.getBlockY();
+        int playerZ = eye.getBlockZ();
+
+        Map<Position, BlockData> outgoing = new HashMap<>();
+        List<TilePacket> tilePackets = new ArrayList<>();
+
+        for (Map.Entry<Integer, BlockData> entry : data.fakes.entrySet()) {
+            int packed = entry.getKey();
+            if (revealed.get(packed)) continue;
+
+            int x = (cx << 4) + PositionBits.localX(packed);
+            int y = PositionBits.yOffset(packed) + world.getMinHeight();
+            int z = (cz << 4) + PositionBits.localZ(packed);
+
+            if (near(playerX, playerY, playerZ, x, y, z, revealDistance)) {
+                // Spieler war beim Chunk-Senden bereits nah genug: keinen Fake setzen.
+                revealed.set(packed);
+                continue;
+            }
+
+            BlockData fakeData = entry.getValue();
+            Location location = new Location(world, x, y, z);
+            if (fakeData.createBlockState() instanceof TileState tileState) {
+                tilePackets.add(new TilePacket(location, fakeData, tileState));
+            } else {
+                outgoing.put(Position.block(x, y, z), fakeData);
+            }
+        }
+
+        sendBlockChanges(player, outgoing, tilePackets);
+    }
+
+    private void sendBlockChanges(Player player, Map<Position, BlockData> blockChanges,
+                                  List<TilePacket> tilePackets) {
+        if (!blockChanges.isEmpty()) player.sendMultiBlockChange(blockChanges);
+
+        // Paper verlangt fuer Tile-Entities zunaechst den Blockzustand und danach
+        // das TileState-Paket. Dies ist rein clientseitig und aendert keine Welt.
+        for (TilePacket tilePacket : tilePackets) {
+            player.sendBlockChange(tilePacket.location(), tilePacket.blockData());
+            player.sendBlockUpdate(tilePacket.location(), tilePacket.state());
+        }
+    }
+
+    /**
+     * 1 = vollstaendig eingeschlossen, 0 = offen, UNKNOWN = Nachbarchunk fehlt,
+     * BUDGET_EXHAUSTED = Zeitbudget erreicht.
      */
     private int buried(World world, int x, int y, int z, int radius,
                        Map<Long, Boolean> cache, long deadline) {
