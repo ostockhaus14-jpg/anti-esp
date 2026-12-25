@@ -283,7 +283,11 @@ final class FakeManager {
             }
 
             boolean complete = advanceGeneration(task, data, world, deadline);
-            if (!complete) break;
+            if (!complete) {
+                generationQueue.poll();
+                generationQueue.addLast(task);
+                break;
+            }
 
             generationQueue.poll();
             generationTasks.remove(task.id);
@@ -517,6 +521,9 @@ final class FakeManager {
                 placed.set(packed);
                 writeBits(chunk.getPersistentDataContainer(), placedBitsKey, placed);
             }
+            GenerationTask task = generationTasks.get(new ChunkId(block.getWorld().getUID(),
+                    chunk.getChunkKey()));
+            if (task != null) task.playerPlaced.set(packed);
         }
         changed(block);
     }
@@ -531,11 +538,20 @@ final class FakeManager {
             placed.clear(packed);
             writeBits(chunk.getPersistentDataContainer(), placedBitsKey, placed);
         }
+        GenerationTask task = generationTasks.get(new ChunkId(block.getWorld().getUID(),
+                chunk.getChunkKey()));
+        if (task != null) task.playerPlaced.clear(packed);
     }
 
     void pistonMoved(List<Block> movedBlocks, BlockFace direction) {
         List<Block> moved = List.copyOf(movedBlocks);
         if (moved.isEmpty()) return;
+
+        // Invalidiere moeglicherweise gerade gepruefte Kandidaten sofort.
+        for (Block source : moved) {
+            changed(source);
+            changed(source.getRelative(direction));
+        }
 
         // Das Event wird vor der finalen Welt-Aenderung ausgeloest. Daher erst
         // einen Tick spaeter die tatsaechlichen Quell- und Zielbloecke markieren.
@@ -564,9 +580,36 @@ final class FakeManager {
     void changed(Block block) {
         if (!settings.containsKey(block.getWorld().getEnvironment())) return;
 
-        Change change = new Change(block.getWorld().getUID(),
-                block.getX(), block.getY(), block.getZ());
+        World world = block.getWorld();
+        int x = block.getX();
+        int y = block.getY();
+        int z = block.getZ();
+        invalidateGenerationCandidates(world, x, y, z);
+
+        Change change = new Change(world.getUID(), x, y, z);
         if (pendingChanges.add(change)) changeQueue.add(change);
+    }
+
+    private void invalidateGenerationCandidates(World world, int x, int y, int z) {
+        int radius = 8; // maximum configured cover depth
+        int minChunkX = (x - radius) >> 4;
+        int maxChunkX = (x + radius) >> 4;
+        int minChunkZ = (z - radius) >> 4;
+        int maxChunkZ = (z + radius) >> 4;
+
+        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                GenerationTask task = generationTasks.get(
+                        new ChunkId(world.getUID(), Chunk.getChunkKey(cx, cz)));
+                if (task == null || !task.scanning) continue;
+
+                if (near(x, y, z, task.candidateX, task.candidateY,
+                        task.candidateZ, task.settings.cover)) {
+                    // A scan may span several ticks; reject it if any scanned area changed.
+                    task.scanning = false;
+                }
+            }
+        }
     }
 
     private void processChanges(long deadline) {
@@ -682,9 +725,12 @@ final class FakeManager {
         BitSet dead = readBits(world.getChunkAt(cx, cz), deadBitsKey, legacyDeadKey);
         List<Integer> removed = new ArrayList<>();
 
+        GenerationTask generationTask = generationTasks.get(
+                new ChunkId(world.getUID(), Chunk.getChunkKey(cx, cz)));
         for (int packed : positions) {
             if (data.fakes.remove(packed) != null) {
                 dead.set(packed);
+                if (generationTask != null) generationTask.dead.set(packed);
                 removed.add(packed);
                 for (BitSet revealed : data.revealed.values()) revealed.clear(packed);
             }
@@ -855,6 +901,7 @@ final class FakeManager {
             if (data.viewers.isEmpty()) {
                 chunks.remove(id);
                 removeVerification(id);
+                removeGeneration(id);
             }
         }
 
@@ -875,6 +922,7 @@ final class FakeManager {
             data.revealed.remove(player);
             if (data.viewers.isEmpty()) {
                 removeVerification(entry.getKey());
+                removeGeneration(entry.getKey());
                 iterator.remove();
             }
         }
@@ -893,6 +941,7 @@ final class FakeManager {
 
         chunks.remove(id);
         removeVerification(id);
+        removeGeneration(id);
         queue.removeIf(request -> {
             boolean matches = request.world.equals(worldId)
                     && Chunk.getChunkKey(request.cx, request.cz) == key;
@@ -905,6 +954,11 @@ final class FakeManager {
         verifyQueue.removeIf(task -> task.id.equals(id));
         verifySchedule.removeIf(task -> task.id.equals(id));
         pendingVerifications.remove(id);
+    }
+
+    private void removeGeneration(ChunkId id) {
+        GenerationTask task = generationTasks.remove(id);
+        if (task != null) generationQueue.remove(task);
     }
 
     void resendAll() {
@@ -928,6 +982,8 @@ final class FakeManager {
         chunks.clear();
         queue.clear();
         pendingRequests.clear();
+        generationQueue.clear();
+        generationTasks.clear();
         verifyQueue.clear();
         pendingVerifications.clear();
         verifySchedule.clear();
@@ -940,7 +996,8 @@ final class FakeManager {
         int revealed = chunks.values().stream().mapToInt(data ->
                 data.revealed.values().stream().mapToInt(BitSet::cardinality).sum()).sum();
         return "AntiESP: " + chunks.size() + " Chunks, " + fakes + " Fakes, "
-                + revealed + " Spieler-Aufdeckungen, Warteschlange " + queue.size()
+                + revealed + " Spieler-Aufdeckungen, Chunk-Warteschlange " + queue.size()
+                + ", Generierung " + generationQueue.size()
                 + ", Änderungen " + changeQueue.size();
     }
 
