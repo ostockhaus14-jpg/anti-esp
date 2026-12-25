@@ -324,6 +324,12 @@ final class FakeManager {
                 int by = task.candidateY + task.scanY;
                 int bz = task.candidateZ + task.scanZ;
 
+                // Neighbor chunks can unload while a candidate is paused between ticks.
+                if (!world.isChunkLoaded(bx >> 4, bz >> 4)) {
+                    task.scanning = false;
+                    continue;
+                }
+
                 if (!world.getBlockAt(bx, by, bz).getType().isOccluding()) {
                     task.scanning = false;
                     continue;
@@ -708,9 +714,14 @@ final class FakeManager {
 
                 List<Integer> hit = new ArrayList<>();
                 for (int packed : data.fakes.keySet()) {
-                    int bx = (cx << 4) + (packed & 15);
-                    int by = (packed >> 8) + world.getMinHeight();
-                    int bz = (cz << 4) + ((packed >> 4) & 15);
+                    if (System.nanoTime() >= deadline) {
+                        if (!hit.isEmpty()) kill(world, cx, cz, data, hit);
+                        return false;
+                    }
+
+                    int bx = (cx << 4) + PositionBits.localX(packed);
+                    int by = PositionBits.yOffset(packed) + world.getMinHeight();
+                    int bz = (cz << 4) + PositionBits.localZ(packed);
                     if (near(x, y, z, bx, by, bz, radius)) hit.add(packed);
                 }
 
