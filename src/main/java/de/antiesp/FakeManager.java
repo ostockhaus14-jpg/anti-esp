@@ -433,6 +433,10 @@ final class FakeManager {
     }
 
     private void sendFakeStates(Player player, World world, int cx, int cz, ChunkData data) {
+        // Permissions may change while a chunk is being generated. Never send
+        // a delayed fake-block packet to a player who currently has bypass.
+        if (player.hasPermission("antiesp.bypass")) return;
+
         BitSet revealed = data.revealed.computeIfAbsent(player.getUniqueId(), ignored -> new BitSet());
         Location eye = player.getEyeLocation();
         int playerX = eye.getBlockX();
@@ -784,17 +788,16 @@ final class FakeManager {
         UUID playerId = player.getUniqueId();
         World currentWorld = player.getWorld();
 
-        for (Map.Entry<ChunkId, ChunkData> entry : chunks.entrySet()) {
+        // Nur tatsaechlich an diesen Client gesendete Chunks durchsuchen.
+        // Das verhindert einen Scan ueber alle gecachten Welt-Chunks fuer Admins.
+        for (long key : player.getSentChunkKeys()) {
             if (System.nanoTime() >= deadline) return;
 
-            ChunkData data = entry.getValue();
-            if (!data.viewers.contains(playerId)) continue;
+            ChunkData data = chunks.get(new ChunkId(currentWorld.getUID(), key));
+            if (data == null || !data.viewers.contains(playerId)) continue;
 
-            ChunkId id = entry.getKey();
-            if (!id.world.equals(currentWorld.getUID())) continue;
-
-            int cx = (int) id.key;
-            int cz = (int) (id.key >> 32);
+            int cx = (int) key;
+            int cz = (int) (key >> 32);
             if (!currentWorld.isChunkLoaded(cx, cz)) continue;
 
             BitSet revealed = data.revealed.computeIfAbsent(playerId, ignored -> new BitSet());
@@ -821,7 +824,6 @@ final class FakeManager {
             }
 
             sendBlockChanges(player, realBlocks, tilePackets);
-            if (System.nanoTime() >= deadline) return;
         }
     }
 
