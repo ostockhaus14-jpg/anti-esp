@@ -2,22 +2,24 @@
 secret: 0
 
 # cover: so viele feste Bloecke muessen in JEDE Richtung (auch schraeg) um einen Fake liegen.
-# clusters: Versuche pro Chunk. Mehr = mehr Fakes, aber mehr Last.
+# clusters: Versuche pro Chunk. Mehr = mehr Fakes und mehr Rechenaufwand.
 worlds:
   normal:  { enabled: true, cover: 3, clusters: 24 }
   nether:  { enabled: true, cover: 4, clusters: 24 }
   the_end: { enabled: true, cover: 3, clusters: 12 }
 
-# Kommt ein Spieler naeher als so viele Bloecke, verschwindet der Fake.
+# Kommt ein Spieler einem Fake naeher, wird er nur fuer diesen Spieler aufgedeckt.
 reveal-distance: 6
-# Wird so nah an einem Fake gebaut/abgebaut, verschwindet er.
+# Wird in dieser Entfernung ein Block gebaut/abgebaut, wird der Fake vorsichtshalber fuer alle entfernt.
 build-distance: 6
 
 performance:
-  max-millis-per-tick: 2.0      # Zeitbudget fuer neue Chunks
-  verify-chunks-per-tick: 1     # Sicherheitspruefung im Hintergrund
+  max-millis-per-tick: 2.0       # Zeitbudget fuer Warteschlange, Aenderungen und Hintergrundpruefung.
+  verify-chunks-per-tick: 1      # Wie viele neue Chunk-Pruefungen pro Tick gestartet werden (0 deaktiviert).
+  verify-interval-ticks: 200     # Abstand zwischen erneuten Sicherheitspruefungen; 200 Ticks = 10 Sekunden.
 
-# Nur Bloecke, die man im Survival besitzen kann. Verbotene werden zusaetzlich im Code gefiltert.
+# Nur Bloecke, die man im Survival besitzen kann. Tile-Entity-Fakes werden weiterhin
+# nur als Blockzustand gesendet; die echte Welt und Blockinventare werden nicht veraendert.
 blocks:
   [SPAWNER, TORCH, SOUL_TORCH, REDSTONE_TORCH, LANTERN, CHEST, TRAPPED_CHEST, BARREL, ENDER_CHEST,
    SHULKER_BOX, FURNACE, BLAST_FURNACE, SMOKER, CRAFTING_TABLE, ENCHANTING_TABLE, ANVIL,
