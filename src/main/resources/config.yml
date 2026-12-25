@@ -1,0 +1,25 @@
+# Geheimer Seed fuer die Positionen. 0 = wird beim ersten Start erzeugt. Nicht weitergeben!
+secret: 0
+
+# cover: so viele feste Bloecke muessen in JEDE Richtung (auch schraeg) um einen Fake liegen.
+# clusters: Versuche pro Chunk. Mehr = mehr Fakes, aber mehr Last.
+worlds:
+  normal:  { enabled: true, cover: 3, clusters: 24 }
+  nether:  { enabled: true, cover: 4, clusters: 24 }
+  the_end: { enabled: true, cover: 3, clusters: 12 }
+
+# Kommt ein Spieler naeher als so viele Bloecke, verschwindet der Fake.
+reveal-distance: 6
+# Wird so nah an einem Fake gebaut/abgebaut, verschwindet er.
+build-distance: 6
+
+performance:
+  max-millis-per-tick: 2.0      # Zeitbudget fuer neue Chunks
+  verify-chunks-per-tick: 1     # Sicherheitspruefung im Hintergrund
+
+# Nur Bloecke, die man im Survival besitzen kann. Verbotene werden zusaetzlich im Code gefiltert.
+blocks:
+  [SPAWNER, TORCH, SOUL_TORCH, REDSTONE_TORCH, LANTERN, CHEST, TRAPPED_CHEST, BARREL, ENDER_CHEST,
+   SHULKER_BOX, FURNACE, BLAST_FURNACE, SMOKER, CRAFTING_TABLE, ENCHANTING_TABLE, ANVIL,
+   BREWING_STAND, HOPPER, DISPENSER, DROPPER, OBSERVER, BEACON, BOOKSHELF, DIAMOND_BLOCK,
+   IRON_BLOCK, OBSIDIAN, COBBLESTONE, OAK_PLANKS, GLOWSTONE]
