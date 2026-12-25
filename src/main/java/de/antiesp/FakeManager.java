@@ -41,6 +41,47 @@ final class FakeManager {
     private record Request(UUID player, UUID world, int cx, int cz) {}
     private record Change(UUID world, int x, int y, int z) {}
     private record Settings(int cover, int clusters) {}
+
+    /** Fortschritt einer Welt-Aenderung bleibt erhalten, wenn das Tick-Budget endet. */
+    private static final class ChangeTask {
+        final Change change;
+        final int radius;
+        final int minChunkX;
+        final int maxChunkX;
+        final int minChunkZ;
+        final int maxChunkZ;
+        int chunkX;
+        int chunkZ;
+        int[] positions;
+        int cursor;
+        final List<Integer> hit = new ArrayList<>();
+
+        ChangeTask(Change change, int radius) {
+            this.change = change;
+            this.radius = radius;
+            this.minChunkX = (change.x - radius) >> 4;
+            this.maxChunkX = (change.x + radius) >> 4;
+            this.minChunkZ = (change.z - radius) >> 4;
+            this.maxChunkZ = (change.z + radius) >> 4;
+            this.chunkX = minChunkX;
+            this.chunkZ = minChunkZ;
+        }
+
+        void nextChunk() {
+            positions = null;
+            cursor = 0;
+            hit.clear();
+            chunkZ++;
+            if (chunkZ > maxChunkZ) {
+                chunkZ = minChunkZ;
+                chunkX++;
+            }
+        }
+
+        boolean complete() {
+            return chunkX > maxChunkX;
+        }
+    }
     private record ScheduledVerification(ChunkId id, long dueTick) {}
 
     private static final class Verification {
@@ -124,7 +165,7 @@ final class FakeManager {
     private final Set<ChunkId> pendingVerifications = new HashSet<>();
     private final PriorityQueue<ScheduledVerification> verifySchedule =
             new PriorityQueue<>(Comparator.comparingLong(ScheduledVerification::dueTick));
-    private final ArrayDeque<Change> changeQueue = new ArrayDeque<>();
+    private final ArrayDeque<ChangeTask> changeQueue = new ArrayDeque<>();
     private final Set<Change> pendingChanges = new HashSet<>();
     private final Map<World.Environment, Settings> settings = new EnumMap<>(World.Environment.class);
     private final List<Material> palette = new ArrayList<>();
@@ -598,7 +639,12 @@ final class FakeManager {
         invalidateGenerationCandidates(world, x, y, z);
 
         Change change = new Change(world.getUID(), x, y, z);
-        if (pendingChanges.add(change)) changeQueue.add(change);
+        if (pendingChanges.add(change)) {
+            Settings current = settings.get(world.getEnvironment());
+            if (current != null) {
+                changeQueue.add(new ChangeTask(change, Math.max(current.cover, buildDistance)));
+            }
+        }
     }
 
     private void invalidateGenerationCandidates(World world, int x, int y, int z) {
@@ -625,23 +671,97 @@ final class FakeManager {
     }
 
     private void processChanges(long deadline) {
-        while (!changeQueue.isEmpty() && System.nanoTime() < deadline) {
-            Change change = changeQueue.peek();
-            World world = Bukkit.getWorld(change.world);
-            boolean complete = true;
+        int tasksThisTick = changeQueue.size();
+        while (tasksThisTick-- > 0 && !changeQueue.isEmpty()
+                && System.nanoTime() < deadline) {
+            ChangeTask task = changeQueue.peek();
+            World world = Bukkit.getWorld(task.change.world);
 
-            if (world != null) {
-                Settings current = settings.get(world.getEnvironment());
-                if (current != null) {
-                    complete = reveal(world, change.x, change.y, change.z,
-                            Math.max(current.cover, buildDistance), deadline);
+            if (world == null || advanceChange(task, world, deadline)) {
+                changeQueue.poll();
+                pendingChanges.remove(task.change);
+            } else {
+                // Do not repeatedly restart one large change scan in this tick.
+                changeQueue.poll();
+                changeQueue.addLast(task);
+            }
+        }
+    }
+
+    private boolean advanceChange(ChangeTask task, World world, long deadline) {
+        while (!task.complete() && System.nanoTime() < deadline) {
+            ChunkId id = new ChunkId(world.getUID(),
+                    Chunk.getChunkKey(task.chunkX, task.chunkZ));
+
+            // A chunk that is still being generated must be scanned after generation
+            // finishes, otherwise later fake candidates could escape this change.
+            GenerationTask generation = generationTasks.get(id);
+            if (task.positions == null && (generation != null || hasPendingRequest(id))) {
+                return false;
+            }
+
+            ChunkData data = chunks.get(id);
+            if (task.positions != null && (data == null
+                    || !world.isChunkLoaded(task.chunkX, task.chunkZ))) {
+                task.nextChunk();
+                continue;
+            }
+
+            if (task.positions == null) {
+                if (!world.isChunkLoaded(task.chunkX, task.chunkZ)
+                        || data == null || data.fakes.isEmpty()) {
+                    task.nextChunk();
+                    continue;
+                }
+                task.positions = data.fakes.keySet().stream().mapToInt(Integer::intValue).toArray();
+                if (task.positions.length == 0) {
+                    task.nextChunk();
+                    continue;
                 }
             }
 
-            if (!complete) break;
-            changeQueue.poll();
-            pendingChanges.remove(change);
+            while (task.cursor < task.positions.length && System.nanoTime() < deadline) {
+                int packed = task.positions[task.cursor++];
+                if (!data.fakes.containsKey(packed)) continue;
+
+                int x = (task.chunkX << 4) + PositionBits.localX(packed);
+                int y = PositionBits.yOffset(packed) + world.getMinHeight();
+                int z = (task.chunkZ << 4) + PositionBits.localZ(packed);
+                if (near(task.change.x, task.change.y, task.change.z,
+                        x, y, z, task.radius)) {
+                    task.hit.add(packed);
+                }
+            }
+
+            if (task.cursor < task.positions.length) {
+                if (!task.hit.isEmpty()) kill(world, task.chunkX, task.chunkZ, data, task.hit);
+                task.hit.clear();
+                return false;
+            }
+
+            if (!task.hit.isEmpty()) kill(world, task.chunkX, task.chunkZ, data, task.hit);
+
+            // If generation began while this chunk was being scanned, take a fresh
+            // snapshot after it completes rather than missing its newly added fakes.
+            if (generationTasks.containsKey(id)) {
+                task.positions = null;
+                task.cursor = 0;
+                task.hit.clear();
+                return false;
+            }
+
+            task.nextChunk();
         }
+
+        return task.complete();
+    }
+
+    private boolean hasPendingRequest(ChunkId id) {
+        for (Request request : pendingRequests) {
+            if (request.world.equals(id.world)
+                    && Chunk.getChunkKey(request.cx, request.cz) == id.key) return true;
+        }
+        return false;
     }
 
     private void revealAround(Player player, long deadline) {
@@ -702,41 +822,6 @@ final class FakeManager {
         }
     }
 
-    /**
-     * Welt-Aenderungen machen den Fake fuer alle Viewer ungueltig. Die blosse
-     * Annaeherung eines Spielers wird dagegen nur fuer diesen Spieler aufgedeckt.
-     */
-    private boolean reveal(World world, int x, int y, int z, int radius, long deadline) {
-        int minChunkX = (x - radius) >> 4;
-        int maxChunkX = (x + radius) >> 4;
-        int minChunkZ = (z - radius) >> 4;
-        int maxChunkZ = (z + radius) >> 4;
-
-        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
-            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
-                if (System.nanoTime() >= deadline) return false;
-
-                ChunkData data = chunks.get(new ChunkId(world.getUID(), Chunk.getChunkKey(cx, cz)));
-                if (data == null || data.fakes.isEmpty() || !world.isChunkLoaded(cx, cz)) continue;
-
-                List<Integer> hit = new ArrayList<>();
-                for (int packed : data.fakes.keySet()) {
-                    if (System.nanoTime() >= deadline) {
-                        if (!hit.isEmpty()) kill(world, cx, cz, data, hit);
-                        return false;
-                    }
-
-                    int bx = (cx << 4) + PositionBits.localX(packed);
-                    int by = PositionBits.yOffset(packed) + world.getMinHeight();
-                    int bz = (cz << 4) + PositionBits.localZ(packed);
-                    if (near(x, y, z, bx, by, bz, radius)) hit.add(packed);
-                }
-
-                if (!hit.isEmpty()) kill(world, cx, cz, data, hit);
-            }
-        }
-        return true;
-    }
 
     /** Entfernt einen global ungueltigen Fake und stellt den echten Block wieder her. */
     private void kill(World world, int cx, int cz, ChunkData data, List<Integer> positions) {
