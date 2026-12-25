@@ -28,7 +28,7 @@ The plugin is created at `target/AntiESP.jar`. GitHub Actions runs the same buil
 - Approaching a fake reveals the real block only to that player. Other players keep their own view until they approach it or the real world changes nearby.
 - Per-player discovery is held in the active chunk cache. It can reset after that player's chunk view is unloaded and later sent again.
 - A nearby block placement, break, or other tracked world change removes affected fakes for all viewers. This is intentionally conservative.
-- Block-change detection includes common player, fluid, explosion, growth, entity, and piston changes. The periodic verifier is a secondary safety net, not a substitute for tracking every possible third-party world edit.
+- Block-change detection includes common player, fluid, explosion, growth, entity, and piston changes. The periodic verifier also compares a fingerprint of every block state in each fake's full cover volume. Silent third-party edits are therefore detected even when the replacement block remains opaque, and the affected fake is removed for all viewers.
 - Candidate host blocks are listed in `FakeManager`. Blocks placed or moved after the plugin starts are recorded per chunk and excluded. Existing player builds from before installation cannot be reliably distinguished from natural terrain and may still be considered.
 - The fake-block palette accepts block materials that also have an item form. It can include creative-only blocks such as spawners; the plugin never changes the server-side block or inventory.
 - Legacy integer-array markers are migrated to compact bitsets when a chunk is next processed. Oversized/corrupt marker data is bounded during decoding.
@@ -46,4 +46,4 @@ The plugin is created at `target/AntiESP.jar`. GitHub Actions runs the same buil
 ## Known limitations
 
 - CI also starts a real Paper 1.21.10 server, verifies that AntiESP enables and creates its default config, then runs `/antiesp stats` and `/antiesp reload`. This smoke test does not simulate connected players, chunk movement, piston movement, or actual fake-block discovery in gameplay.
-- World edits performed by third-party plugins without Bukkit block events may not be detected immediately; the periodic verifier catches exposed fakes and host-material changes later.
+- World edits performed by third-party plugins without Bukkit block events are detected by the next verification pass if they change a block state inside a fake's cover volume. The first verification starts one tick after generation; later passes use `performance.verify-interval-ticks` (default: 200 ticks / 10 seconds). Detection is polling-based, not instantaneous: a silent edit that is reverted before the verifier reads it cannot be observed.

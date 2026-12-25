@@ -31,6 +31,7 @@ final class FakeManager {
     private static final class ChunkData {
         final Map<Integer, BlockData> fakes = new HashMap<>();
         final Map<Integer, Integer> fakeIndices = new HashMap<>();
+        final Map<Integer, Long> fingerprints = new HashMap<>();
         final Set<UUID> viewers = new HashSet<>();
         // BitSet-Indizes sind kompakt (0..Anzahl Fakes), nicht die grossen Weltkoordinaten.
         final Map<UUID, BitSet> revealed = new HashMap<>();
@@ -43,6 +44,7 @@ final class FakeManager {
         }
 
         void removeFake(int packedPosition) {
+            fingerprints.remove(packedPosition);
             Integer index = fakeIndices.remove(packedPosition);
             if (index == null) return;
             for (BitSet bits : revealed.values()) bits.clear(index);
@@ -54,6 +56,7 @@ final class FakeManager {
     private record Change(UUID world, int x, int y, int z) {}
     private record Settings(int cover, int clusters) {}
     private record PlayerPosition(UUID world, int x, int y, int z) {}
+    private record BlockSnapshot(boolean occluding, int materialOrdinal, int blockDataHash) {}
 
     /** Fortschritt einer Welt-Aenderung bleibt erhalten, wenn das Tick-Budget endet. */
     private static final class ChangeTask {
@@ -110,6 +113,7 @@ final class FakeManager {
         int scanY;
         int scanZ;
         boolean scanning;
+        long fingerprint;
 
         Verification(ChunkId id, int[] positions) {
             this.id = id;
@@ -126,7 +130,7 @@ final class FakeManager {
         final BitSet dead;
         final BitSet playerPlaced;
         final long chunkSeed;
-        final Map<Long, Boolean> occlusionCache = new HashMap<>();
+        final Map<Long, BlockSnapshot> occlusionCache = new HashMap<>();
 
         int clusterIndex;
         SplittableRandom random;
@@ -148,6 +152,7 @@ final class FakeManager {
         int scanY;
         int scanZ;
         int checkedBlocks;
+        long scanFingerprint;
 
         GenerationTask(ChunkId id, int cx, int cz, Settings settings,
                        BitSet dead, BitSet playerPlaced, long chunkSeed) {
@@ -379,7 +384,8 @@ final class FakeManager {
             data.generated = true;
 
             if (!data.fakes.isEmpty()) {
-                scheduleVerification(task.id, ticks + Math.max(1, verifyIntervalTicks));
+                // Validate once immediately after generation, then use the configured interval.
+                scheduleVerification(task.id, ticks + 1);
                 for (UUID viewerId : new ArrayList<>(data.viewers)) {
                     Player viewer = Bukkit.getPlayer(viewerId);
                     if (viewer != null && viewer.getWorld().equals(world)
@@ -416,18 +422,23 @@ final class FakeManager {
                 }
 
                 long blockKey = coordinateKey(bx, by, bz);
-                Boolean opaque = task.occlusionCache.get(blockKey);
-                if (opaque == null) {
-                    opaque = world.getBlockAt(bx, by, bz).getType().isOccluding();
+                BlockSnapshot snapshot = task.occlusionCache.get(blockKey);
+                if (snapshot == null) {
+                    Block block = world.getBlockAt(bx, by, bz);
+                    BlockData blockData = block.getBlockData();
+                    snapshot = new BlockSnapshot(block.getType().isOccluding(),
+                            block.getType().ordinal(), blockData.hashCode());
                     // Keep the cache bounded to avoid memory growth on large cover settings.
                     if (task.occlusionCache.size() < 8192) {
-                        task.occlusionCache.put(blockKey, opaque);
+                        task.occlusionCache.put(blockKey, snapshot);
                     }
                 }
-                if (!opaque) {
+                if (!snapshot.occluding()) {
                     task.scanning = false;
                     continue;
                 }
+                task.scanFingerprint = BlockFingerprint.append(task.scanFingerprint,
+                        snapshot.materialOrdinal(), snapshot.blockDataHash());
 
                 task.checkedBlocks++;
                 task.scanZ++;
@@ -458,6 +469,7 @@ final class FakeManager {
                     if (!data.fakes.containsKey(packed)) {
                         data.fakes.put(packed, blockData);
                         data.indexOf(packed);
+                        data.fingerprints.put(packed, task.scanFingerprint);
                     }
                     task.scanning = false;
                 }
@@ -518,6 +530,7 @@ final class FakeManager {
             task.scanZ = -radius;
             task.scanning = true;
             task.checkedBlocks = 0;
+            task.scanFingerprint = BlockFingerprint.OFFSET_BASIS;
         }
 
         return false;
@@ -1168,6 +1181,7 @@ final class FakeManager {
                     task.scanY = -radius;
                     task.scanZ = -radius;
                     task.scanning = true;
+                    task.fingerprint = BlockFingerprint.OFFSET_BASIS;
                 }
 
                 int bx = task.centerX + task.scanX;
@@ -1181,12 +1195,16 @@ final class FakeManager {
                     continue;
                 }
 
-                if (!world.getBlockAt(bx, by, bz).getType().isOccluding()) {
+                Block block = world.getBlockAt(bx, by, bz);
+                if (!block.getType().isOccluding()) {
                     exposed.add(task.activePacked);
                     task.scanning = false;
                     task.cursor++;
                     continue;
                 }
+                BlockData currentBlockData = block.getBlockData();
+                task.fingerprint = BlockFingerprint.append(task.fingerprint,
+                        block.getType().ordinal(), currentBlockData.hashCode());
 
                 task.scanZ++;
                 if (task.scanZ > radius) {
@@ -1201,8 +1219,11 @@ final class FakeManager {
                 if (task.scanX > radius) {
                     // The center host may also have been changed while this
                     // multi-tick verification was in progress.
+                    Long expectedFingerprint = data.fingerprints.get(task.activePacked);
                     if (!HOSTS.contains(world.getBlockAt(task.centerX, task.centerY,
-                            task.centerZ).getType())) {
+                            task.centerZ).getType())
+                            || expectedFingerprint == null
+                            || expectedFingerprint.longValue() != task.fingerprint) {
                         exposed.add(task.activePacked);
                     }
                     task.scanning = false;

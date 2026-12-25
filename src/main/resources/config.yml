@@ -16,7 +16,7 @@ build-distance: 6
 performance:
   max-millis-per-tick: 2.0       # Zeitbudget fuer Warteschlange, Aenderungen und Hintergrundpruefung.
   verify-chunks-per-tick: 1      # Wie viele neue Chunk-Pruefungen pro Tick gestartet werden (0 deaktiviert).
-  verify-interval-ticks: 200     # Abstand zwischen erneuten Sicherheitspruefungen; 200 Ticks = 10 Sekunden.
+  verify-interval-ticks: 200     # Erneute Vollpruefung der Fake-Umgebung; 200 Ticks = 10 Sekunden.
 
 # Diese Materialien werden nur clientseitig als Fake-Bloecke angezeigt.
 # Erlaubt sind Block-Materialien mit Item-Form; sie muessen nicht in Survival abbaubar sein.
