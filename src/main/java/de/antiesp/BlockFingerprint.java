@@ -1,8 +1,8 @@
 package de.antiesp;
 
 /**
- * Builds an ordered 64-bit fingerprint from the material and BlockData hash
- * of every block in a fake block's protected cover volume.
+ * Builds an ordered 64-bit fingerprint from the material and canonical
+ * BlockData string of every block in a fake block's protected cover volume.
  */
 final class BlockFingerprint {
     static final long OFFSET_BASIS = 0xcbf29ce484222325L;
@@ -11,13 +11,34 @@ final class BlockFingerprint {
     private BlockFingerprint() {
     }
 
-    static long append(long fingerprint, int materialOrdinal, int blockDataHash) {
-        long signature = ((long) materialOrdinal << 32)
-                | Integer.toUnsignedLong(blockDataHash);
-        for (int i = 0; i < Long.BYTES; i++) {
-            fingerprint ^= signature & 0xffL;
+    static long stateFingerprint(int materialOrdinal, String blockData) {
+        long fingerprint = OFFSET_BASIS;
+        fingerprint = appendInt(fingerprint, materialOrdinal);
+        fingerprint = appendInt(fingerprint, blockData.length());
+        for (int index = 0; index < blockData.length(); index++) {
+            char value = blockData.charAt(index);
+            fingerprint ^= value & 0xffL;
             fingerprint *= PRIME;
-            signature >>>= Byte.SIZE;
+            fingerprint ^= (value >>> 8) & 0xffL;
+            fingerprint *= PRIME;
+        }
+        return fingerprint;
+    }
+
+    static long append(long fingerprint, long stateFingerprint) {
+        for (int index = 0; index < Long.BYTES; index++) {
+            fingerprint ^= stateFingerprint & 0xffL;
+            fingerprint *= PRIME;
+            stateFingerprint >>>= Byte.SIZE;
+        }
+        return fingerprint;
+    }
+
+    private static long appendInt(long fingerprint, int value) {
+        for (int index = 0; index < Integer.BYTES; index++) {
+            fingerprint ^= value & 0xffL;
+            fingerprint *= PRIME;
+            value >>>= Byte.SIZE;
         }
         return fingerprint;
     }

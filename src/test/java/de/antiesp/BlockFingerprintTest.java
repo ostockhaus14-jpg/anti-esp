@@ -9,32 +9,35 @@ class BlockFingerprintTest {
 
     @Test
     void identicalBlockSequencesProduceIdenticalFingerprints() {
-        assertEquals(fingerprint(1, 100, 2, 200, 3, 300),
-                fingerprint(1, 100, 2, 200, 3, 300));
+        assertEquals(fingerprint(1, "minecraft:stone", 2, "minecraft:deepslate"),
+                fingerprint(1, "minecraft:stone", 2, "minecraft:deepslate"));
     }
 
     @Test
     void changedMaterialChangesFingerprint() {
-        assertNotEquals(fingerprint(1, 100, 2, 200),
-                fingerprint(1, 100, 4, 200));
+        assertNotEquals(fingerprint(1, "minecraft:stone", 2, "minecraft:deepslate"),
+                fingerprint(1, "minecraft:stone", 4, "minecraft:deepslate"));
     }
 
     @Test
     void changedBlockDataChangesFingerprint() {
-        assertNotEquals(fingerprint(1, 100, 2, 200),
-                fingerprint(1, 100, 2, 201));
+        assertNotEquals(fingerprint(1, "minecraft:oak_log[axis=y]"),
+                fingerprint(1, "minecraft:oak_log[axis=x]"));
     }
 
     @Test
     void blockOrderChangesFingerprint() {
-        assertNotEquals(fingerprint(1, 100, 2, 200),
-                fingerprint(2, 200, 1, 100));
+        assertNotEquals(fingerprint(1, "minecraft:stone", 2, "minecraft:deepslate"),
+                fingerprint(2, "minecraft:deepslate", 1, "minecraft:stone"));
     }
 
-    private long fingerprint(int... stateParts) {
+    private long fingerprint(Object... stateParts) {
         long result = BlockFingerprint.OFFSET_BASIS;
         for (int index = 0; index < stateParts.length; index += 2) {
-            result = BlockFingerprint.append(result, stateParts[index], stateParts[index + 1]);
+            int materialOrdinal = (Integer) stateParts[index];
+            String blockData = (String) stateParts[index + 1];
+            result = BlockFingerprint.append(result,
+                    BlockFingerprint.stateFingerprint(materialOrdinal, blockData));
         }
         return result;
     }

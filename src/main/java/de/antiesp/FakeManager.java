@@ -56,7 +56,7 @@ final class FakeManager {
     private record Change(UUID world, int x, int y, int z) {}
     private record Settings(int cover, int clusters) {}
     private record PlayerPosition(UUID world, int x, int y, int z) {}
-    private record BlockSnapshot(boolean occluding, int materialOrdinal, int blockDataHash) {}
+    private record BlockSnapshot(boolean occluding, long stateFingerprint) {}
 
     /** Fortschritt einer Welt-Aenderung bleibt erhalten, wenn das Tick-Budget endet. */
     private static final class ChangeTask {
@@ -427,7 +427,8 @@ final class FakeManager {
                     Block block = world.getBlockAt(bx, by, bz);
                     BlockData blockData = block.getBlockData();
                     snapshot = new BlockSnapshot(block.getType().isOccluding(),
-                            block.getType().ordinal(), blockData.hashCode());
+                            BlockFingerprint.stateFingerprint(block.getType().ordinal(),
+                                    blockData.getAsString()));
                     // Keep the cache bounded to avoid memory growth on large cover settings.
                     if (task.occlusionCache.size() < 8192) {
                         task.occlusionCache.put(blockKey, snapshot);
@@ -438,7 +439,7 @@ final class FakeManager {
                     continue;
                 }
                 task.scanFingerprint = BlockFingerprint.append(task.scanFingerprint,
-                        snapshot.materialOrdinal(), snapshot.blockDataHash());
+                        snapshot.stateFingerprint());
 
                 task.checkedBlocks++;
                 task.scanZ++;
@@ -1203,8 +1204,9 @@ final class FakeManager {
                     continue;
                 }
                 BlockData currentBlockData = block.getBlockData();
-                task.fingerprint = BlockFingerprint.append(task.fingerprint,
-                        block.getType().ordinal(), currentBlockData.hashCode());
+                long stateFingerprint = BlockFingerprint.stateFingerprint(
+                        block.getType().ordinal(), currentBlockData.getAsString());
+                task.fingerprint = BlockFingerprint.append(task.fingerprint, stateFingerprint);
 
                 task.scanZ++;
                 if (task.scanZ > radius) {
