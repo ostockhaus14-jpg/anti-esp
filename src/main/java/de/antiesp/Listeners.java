@@ -54,7 +54,9 @@ final class Listeners implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent event) {
-        manager.placed(event.getBlock());
+        // Read the final block state one tick later so placement events that
+        // fire before world mutation are recorded correctly.
+        manager.refreshPlacementAfterUpdate(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
