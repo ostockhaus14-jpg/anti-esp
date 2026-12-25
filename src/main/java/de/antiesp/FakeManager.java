@@ -619,24 +619,29 @@ final class FakeManager {
 
                 BitSet revealed = data.revealed.computeIfAbsent(playerId, ignored -> new BitSet());
                 Map<Position, BlockData> realBlocks = new HashMap<>();
+                List<TilePacket> tilePackets = new ArrayList<>();
 
                 for (int packed : data.fakes.keySet()) {
                     if (System.nanoTime() >= deadline) break;
                     if (revealed.get(packed)) continue;
 
-                    int bx = (cx << 4) + (packed & 15);
-                    int by = (packed >> 8) + world.getMinHeight();
-                    int bz = (cz << 4) + ((packed >> 4) & 15);
+                    int bx = (cx << 4) + PositionBits.localX(packed);
+                    int by = PositionBits.yOffset(packed) + world.getMinHeight();
+                    int bz = (cz << 4) + PositionBits.localZ(packed);
                     if (!near(x, y, z, bx, by, bz, revealDistance)) continue;
 
                     revealed.set(packed);
                     Block block = world.getBlockAt(bx, by, bz);
-                    if (!(block.getState(false) instanceof TileState)) {
-                        realBlocks.put(Position.block(bx, by, bz), block.getBlockData());
+                    BlockData realData = block.getBlockData();
+                    Location location = new Location(world, bx, by, bz);
+                    if (block.getState(false) instanceof TileState tileState) {
+                        tilePackets.add(new TilePacket(location, realData, tileState));
+                    } else {
+                        realBlocks.put(Position.block(bx, by, bz), realData);
                     }
                 }
 
-                if (!realBlocks.isEmpty()) player.sendMultiBlockChange(realBlocks);
+                sendBlockChanges(player, realBlocks, tilePackets);
             }
         }
     }
@@ -693,23 +698,27 @@ final class FakeManager {
     private void restore(World world, int cx, int cz, Set<UUID> viewers,
                          Collection<Integer> positions) {
         Map<Position, BlockData> realBlocks = new HashMap<>();
+        List<TilePacket> tilePackets = new ArrayList<>();
         for (int packed : positions) {
             int x = (cx << 4) + PositionBits.localX(packed);
-            int y = (packed >> 8) + world.getMinHeight();
+            int y = PositionBits.yOffset(packed) + world.getMinHeight();
             int z = (cz << 4) + PositionBits.localZ(packed);
             Block block = world.getBlockAt(x, y, z);
+            BlockData realData = block.getBlockData();
+            Location location = new Location(world, x, y, z);
 
-            // Tile-Entities werden durch die normalen Server-Blockupdates versorgt.
-            if (!(block.getState(false) instanceof TileState)) {
-                realBlocks.put(Position.block(x, y, z), block.getBlockData());
+            if (block.getState(false) instanceof TileState tileState) {
+                tilePackets.add(new TilePacket(location, realData, tileState));
+            } else {
+                realBlocks.put(Position.block(x, y, z), realData);
             }
         }
 
-        if (realBlocks.isEmpty()) return;
+        if (realBlocks.isEmpty() && tilePackets.isEmpty()) return;
         for (UUID id : viewers) {
             Player player = Bukkit.getPlayer(id);
             if (player != null && player.getWorld().equals(world)) {
-                player.sendMultiBlockChange(realBlocks);
+                sendBlockChanges(player, realBlocks, tilePackets);
             }
         }
     }
@@ -733,21 +742,29 @@ final class FakeManager {
 
             BitSet revealed = data.revealed.computeIfAbsent(playerId, ignored -> new BitSet());
             Map<Position, BlockData> realBlocks = new HashMap<>();
+            List<TilePacket> tilePackets = new ArrayList<>();
 
             for (int packed : data.fakes.keySet()) {
+                if (System.nanoTime() >= deadline) break;
                 if (revealed.get(packed)) continue;
                 revealed.set(packed);
-                int x = (cx << 4) + (packed & 15);
-                int y = (packed >> 8) + currentWorld.getMinHeight();
-                int z = (cz << 4) + ((packed >> 4) & 15);
-                Block block = currentWorld.getBlockAt(x, y, z);
 
-                if (!(block.getState(false) instanceof TileState)) {
-                    realBlocks.put(Position.block(x, y, z), block.getBlockData());
+                int x = (cx << 4) + PositionBits.localX(packed);
+                int y = PositionBits.yOffset(packed) + currentWorld.getMinHeight();
+                int z = (cz << 4) + PositionBits.localZ(packed);
+                Block block = currentWorld.getBlockAt(x, y, z);
+                BlockData realData = block.getBlockData();
+                Location location = new Location(currentWorld, x, y, z);
+
+                if (block.getState(false) instanceof TileState tileState) {
+                    tilePackets.add(new TilePacket(location, realData, tileState));
+                } else {
+                    realBlocks.put(Position.block(x, y, z), realData);
                 }
             }
 
-            if (!realBlocks.isEmpty()) player.sendMultiBlockChange(realBlocks);
+            sendBlockChanges(player, realBlocks, tilePackets);
+            if (System.nanoTime() >= deadline) return;
         }
     }
 
