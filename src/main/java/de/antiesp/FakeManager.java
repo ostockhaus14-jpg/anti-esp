@@ -964,7 +964,11 @@ final class FakeManager {
     }
 
     private void verifyNext(long deadline) {
-        while (!verifyQueue.isEmpty() && System.nanoTime() < deadline) {
+        int tasksThisTick = verifyQueue.size();
+        long sliceNanos = Math.min(300_000L, Math.max(50_000L, budgetNanos / 5L));
+
+        while (tasksThisTick-- > 0 && !verifyQueue.isEmpty()
+                && System.nanoTime() < deadline) {
             Verification task = verifyQueue.poll();
             ChunkData data = chunks.get(task.id);
             World world = Bukkit.getWorld(task.id.world);
@@ -987,10 +991,11 @@ final class FakeManager {
                 continue;
             }
 
+            long taskDeadline = Math.min(deadline, System.nanoTime() + sliceNanos);
             List<Integer> exposed = new ArrayList<>();
             int radius = current.cover;
 
-            while (task.cursor < task.positions.length && System.nanoTime() < deadline) {
+            while (task.cursor < task.positions.length && System.nanoTime() < taskDeadline) {
                 if (!task.scanning) {
                     int packed = task.positions[task.cursor];
                     if (!data.fakes.containsKey(packed)) {
@@ -1055,7 +1060,7 @@ final class FakeManager {
             if (!exposed.isEmpty()) kill(world, cx, cz, data, exposed);
 
             if (task.cursor < task.positions.length) {
-                verifyQueue.add(task);
+                verifyQueue.addLast(task);
             } else {
                 pendingVerifications.remove(task.id);
                 if (!data.fakes.isEmpty()) {
