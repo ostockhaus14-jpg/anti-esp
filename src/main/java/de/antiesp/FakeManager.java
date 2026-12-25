@@ -352,13 +352,19 @@ final class FakeManager {
         // Das Event wird vor der finalen Welt-Aenderung ausgeloest. Daher erst
         // einen Tick spaeter die tatsaechlichen Quell- und Zielbloecke markieren.
         plugin.getServer().getScheduler().runTask(plugin, () -> {
+            // Clear every source first. A destination can also be another source
+            // in the same piston line, so interleaving clear/set would erase markers.
             for (Block source : moved) {
                 World world = source.getWorld();
-                Block destination = source.getRelative(direction);
                 if (world.isChunkLoaded(source.getX() >> 4, source.getZ() >> 4)) {
                     unplaced(source);
                     changed(source);
                 }
+            }
+            // Only after all source markers are cleared, mark the final destinations.
+            for (Block source : moved) {
+                World world = source.getWorld();
+                Block destination = source.getRelative(direction);
                 if (world.isChunkLoaded(destination.getX() >> 4, destination.getZ() >> 4)) {
                     placed(destination);
                     changed(destination);
