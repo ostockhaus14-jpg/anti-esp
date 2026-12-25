@@ -829,13 +829,20 @@ final class FakeManager {
             return;
         }
 
-        if (player.getGameMode() == GameMode.SPECTATOR
-                || !settings.containsKey(player.getWorld().getEnvironment())) {
+        if (!settings.containsKey(player.getWorld().getEnvironment())) {
             lastRevealPositions.remove(playerId);
             return;
         }
 
+        // Refresh bypassed chunks before the spectator check. A staff player can
+        // lose bypass while in spectator mode and must regain the configured view.
         refreshAfterBypass(player, deadline);
+
+        if (player.getGameMode() == GameMode.SPECTATOR) {
+            lastRevealPositions.remove(playerId);
+            return;
+        }
+
         World world = player.getWorld();
         Location eye = player.getEyeLocation();
         int x = eye.getBlockX();
@@ -960,7 +967,6 @@ final class FakeManager {
             ChunkData data = chunks.get(id);
             if (data == null || !data.viewers.contains(playerId)
                     || data.bypassedViewers.contains(playerId)) continue;
-            markBypassed(playerId, id, data);
 
             int cx = (int) key;
             int cz = (int) (key >> 32);
@@ -969,9 +975,14 @@ final class FakeManager {
             BitSet revealed = data.revealed.computeIfAbsent(playerId, ignored -> new BitSet());
             Map<Position, BlockData> realBlocks = new HashMap<>();
             List<TilePacket> tilePackets = new ArrayList<>();
+            boolean chunkComplete = true;
 
             for (int packed : data.fakes.keySet()) {
-                if (System.nanoTime() >= deadline) break;
+                if (System.nanoTime() >= deadline) {
+                    chunkComplete = false;
+                    break;
+                }
+
                 int fakeIndex = data.indexOf(packed);
                 if (revealed.get(fakeIndex)) continue;
                 revealed.set(fakeIndex);
@@ -991,6 +1002,11 @@ final class FakeManager {
             }
 
             sendBlockChanges(player, realBlocks, tilePackets);
+            if (!chunkComplete) return;
+
+            // Mark it only after every fake in this chunk was restored. On an
+            // interrupted pass, the revealed BitSet lets the next tick resume.
+            markBypassed(playerId, id, data);
         }
     }
 
