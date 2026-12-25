@@ -827,7 +827,7 @@ final class FakeManager {
         int z = eye.getBlockZ();
 
         PlayerPosition current = new PlayerPosition(world.getUID(), x, y, z);
-        PlayerPosition previous = lastRevealPositions.put(playerId, current);
+        PlayerPosition previous = lastRevealPositions.get(playerId);
         if (current.equals(previous)) return;
 
         int minChunkX = (x - revealDistance) >> 4;
@@ -840,14 +840,19 @@ final class FakeManager {
                 if (System.nanoTime() >= deadline) return;
 
                 ChunkData data = chunks.get(new ChunkId(world.getUID(), Chunk.getChunkKey(cx, cz)));
-                if (data == null || !data.viewers.contains(playerId) || !world.isChunkLoaded(cx, cz)) continue;
+                if (data == null || !data.viewers.contains(playerId)
+                        || !world.isChunkLoaded(cx, cz)) continue;
 
                 BitSet revealed = data.revealed.computeIfAbsent(playerId, ignored -> new BitSet());
                 Map<Position, BlockData> realBlocks = new HashMap<>();
                 List<TilePacket> tilePackets = new ArrayList<>();
+                boolean chunkComplete = true;
 
                 for (int packed : data.fakes.keySet()) {
-                    if (System.nanoTime() >= deadline) break;
+                    if (System.nanoTime() >= deadline) {
+                        chunkComplete = false;
+                        break;
+                    }
                     if (revealed.get(packed)) continue;
 
                     int bx = (cx << 4) + PositionBits.localX(packed);
@@ -867,10 +872,14 @@ final class FakeManager {
                 }
 
                 sendBlockChanges(player, realBlocks, tilePackets);
+                if (!chunkComplete) return;
             }
         }
-    }
 
+        // Record only after the whole scan completes. An interrupted scan is retried
+        // next tick, while already revealed positions are skipped through their BitSets.
+        lastRevealPositions.put(playerId, current);
+    }
 
     /** Entfernt einen global ungueltigen Fake und stellt den echten Block wieder her. */
     private void kill(World world, int cx, int cz, ChunkData data, List<Integer> positions) {
