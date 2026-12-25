@@ -30,11 +30,23 @@ final class FakeManager {
 
     private static final class ChunkData {
         final Map<Integer, BlockData> fakes = new HashMap<>();
+        final Map<Integer, Integer> fakeIndices = new HashMap<>();
         final Set<UUID> viewers = new HashSet<>();
-        // Ein Spieler, der einen Fake aus der Naehe gesehen hat, bekommt ihn nicht erneut.
+        // BitSet-Indizes sind kompakt (0..Anzahl Fakes), nicht die grossen Weltkoordinaten.
         final Map<UUID, BitSet> revealed = new HashMap<>();
         final Set<UUID> bypassedViewers = new HashSet<>();
+        int nextFakeIndex;
         boolean generated;
+
+        int indexOf(int packedPosition) {
+            return fakeIndices.computeIfAbsent(packedPosition, ignored -> nextFakeIndex++);
+        }
+
+        void removeFake(int packedPosition) {
+            Integer index = fakeIndices.remove(packedPosition);
+            if (index == null) return;
+            for (BitSet bits : revealed.values()) bits.clear(index);
+        }
     }
 
     private record ChunkId(UUID world, long key) {}
@@ -438,7 +450,10 @@ final class FakeManager {
 
                     int packed = PositionBits.pack(task.candidateX & 15,
                             task.candidateY - minY, task.candidateZ & 15);
-                    data.fakes.put(packed, blockData);
+                    if (!data.fakes.containsKey(packed)) {
+                        data.fakes.put(packed, blockData);
+                        data.indexOf(packed);
+                    }
                     task.scanning = false;
                 }
 
@@ -537,7 +552,8 @@ final class FakeManager {
 
         for (Map.Entry<Integer, BlockData> entry : data.fakes.entrySet()) {
             int packed = entry.getKey();
-            if (revealed.get(packed)) continue;
+            int fakeIndex = data.indexOf(packed);
+            if (revealed.get(fakeIndex)) continue;
 
             int x = (cx << 4) + PositionBits.localX(packed);
             int y = PositionBits.yOffset(packed) + world.getMinHeight();
@@ -545,7 +561,7 @@ final class FakeManager {
 
             if (!spectator && near(playerX, playerY, playerZ, x, y, z, revealDistance)) {
                 // Spieler war beim Chunk-Senden bereits nah genug: keinen Fake setzen.
-                revealed.set(packed);
+                revealed.set(fakeIndex);
                 continue;
             }
 
@@ -853,14 +869,15 @@ final class FakeManager {
                         chunkComplete = false;
                         break;
                     }
-                    if (revealed.get(packed)) continue;
+                    int fakeIndex = data.indexOf(packed);
+                    if (revealed.get(fakeIndex)) continue;
 
                     int bx = (cx << 4) + PositionBits.localX(packed);
                     int by = PositionBits.yOffset(packed) + world.getMinHeight();
                     int bz = (cz << 4) + PositionBits.localZ(packed);
                     if (!near(x, y, z, bx, by, bz, revealDistance)) continue;
 
-                    revealed.set(packed);
+                    revealed.set(fakeIndex);
                     Block block = world.getBlockAt(bx, by, bz);
                     BlockData realData = block.getBlockData();
                     Location location = new Location(world, bx, by, bz);
@@ -893,7 +910,7 @@ final class FakeManager {
                 dead.set(packed);
                 if (generationTask != null) generationTask.dead.set(packed);
                 removed.add(packed);
-                for (BitSet revealed : data.revealed.values()) revealed.clear(packed);
+                data.removeFake(packed);
             }
         }
 
@@ -955,8 +972,9 @@ final class FakeManager {
 
             for (int packed : data.fakes.keySet()) {
                 if (System.nanoTime() >= deadline) break;
-                if (revealed.get(packed)) continue;
-                revealed.set(packed);
+                int fakeIndex = data.indexOf(packed);
+                if (revealed.get(fakeIndex)) continue;
+                revealed.set(fakeIndex);
 
                 int x = (cx << 4) + PositionBits.localX(packed);
                 int y = PositionBits.yOffset(packed) + currentWorld.getMinHeight();
