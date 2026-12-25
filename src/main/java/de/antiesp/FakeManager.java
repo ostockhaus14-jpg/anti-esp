@@ -171,6 +171,7 @@ final class FakeManager {
     private final NamespacedKey placedBitsKey;
 
     private final Map<ChunkId, ChunkData> chunks = new HashMap<>();
+    private final Map<UUID, Set<ChunkId>> viewedChunks = new HashMap<>();
     private final Map<UUID, Set<ChunkId>> bypassedChunks = new HashMap<>();
     private final Set<UUID> bypassScanComplete = new HashSet<>();
     private final Map<UUID, PlayerPosition> lastRevealPositions = new HashMap<>();
@@ -307,7 +308,7 @@ final class FakeManager {
 
         ChunkId id = new ChunkId(request.world, chunkKey);
         ChunkData data = chunks.computeIfAbsent(id, ignored -> new ChunkData());
-        data.viewers.add(request.player);
+        trackViewer(request.player, id, data);
 
         if (player.hasPermission("antiesp.bypass")) {
             markBypassed(request.player, id, data);
@@ -1221,14 +1222,14 @@ final class FakeManager {
         ChunkId id = new ChunkId(world.getUID(), key);
         ChunkData data = chunks.get(id);
         if (data != null) {
-            data.viewers.remove(player);
-            data.revealed.remove(player);
-            removeBypassedChunk(player, id, data);
+            untrackViewer(player, id, data);
             if (data.viewers.isEmpty()) {
                 chunks.remove(id);
                 removeVerification(id);
                 removeGeneration(id);
             }
+        } else {
+            removeViewerIndex(player, id);
         }
 
         queue.removeIf(request -> {
@@ -1242,23 +1243,29 @@ final class FakeManager {
         });
     }
 
+
     void forgetPlayer(UUID player) {
         lastRevealPositions.remove(player);
-        bypassedChunks.remove(player);
         bypassScanComplete.remove(player);
-        Iterator<Map.Entry<ChunkId, ChunkData>> iterator = chunks.entrySet().iterator();
-        while (iterator.hasNext()) {
-            Map.Entry<ChunkId, ChunkData> entry = iterator.next();
-            ChunkData data = entry.getValue();
-            data.viewers.remove(player);
-            data.revealed.remove(player);
-            removeBypassedChunk(player, entry.getKey(), data);
-            if (data.viewers.isEmpty()) {
-                removeVerification(entry.getKey());
-                removeGeneration(entry.getKey());
-                iterator.remove();
+
+        Set<ChunkId> tracked = viewedChunks.get(player);
+        if (tracked != null) {
+            for (ChunkId id : new ArrayList<>(tracked)) {
+                ChunkData data = chunks.get(id);
+                if (data == null) {
+                    removeViewerIndex(player, id);
+                    continue;
+                }
+
+                untrackViewer(player, id, data);
+                if (data.viewers.isEmpty()) {
+                    chunks.remove(id);
+                    removeVerification(id);
+                    removeGeneration(id);
+                }
             }
         }
+        bypassedChunks.remove(player);
 
         queue.removeIf(request -> {
             boolean matches = request.player.equals(player);
@@ -1269,6 +1276,7 @@ final class FakeManager {
             return matches;
         });
     }
+
 
     void chunkLoaded(Chunk chunk) {
         invalidateGenerationCachesForChunk(chunk);
@@ -1283,7 +1291,7 @@ final class FakeManager {
         ChunkData unloaded = chunks.remove(id);
         if (unloaded != null) {
             for (UUID viewer : new ArrayList<>(unloaded.viewers)) {
-                removeBypassedChunk(viewer, id, unloaded);
+                untrackViewer(viewer, id, unloaded);
             }
         }
         removeVerification(id);
@@ -1327,6 +1335,25 @@ final class FakeManager {
         }
     }
 
+    private void trackViewer(UUID player, ChunkId id, ChunkData data) {
+        data.viewers.add(player);
+        viewedChunks.computeIfAbsent(player, ignored -> new HashSet<>()).add(id);
+    }
+
+    private void untrackViewer(UUID player, ChunkId id, ChunkData data) {
+        data.viewers.remove(player);
+        data.revealed.remove(player);
+        removeBypassedChunk(player, id, data);
+        removeViewerIndex(player, id);
+    }
+
+    private void removeViewerIndex(UUID player, ChunkId id) {
+        Set<ChunkId> tracked = viewedChunks.get(player);
+        if (tracked == null) return;
+        tracked.remove(id);
+        if (tracked.isEmpty()) viewedChunks.remove(player);
+    }
+
     private void removeVerification(ChunkId id) {
         verifyQueue.removeIf(task -> task.id.equals(id));
         verifySchedule.removeIf(task -> task.id.equals(id));
@@ -1357,6 +1384,7 @@ final class FakeManager {
         });
 
         chunks.clear();
+        viewedChunks.clear();
         bypassedChunks.clear();
         bypassScanComplete.clear();
         lastRevealPositions.clear();
