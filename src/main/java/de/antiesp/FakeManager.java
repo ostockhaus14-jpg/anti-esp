@@ -200,6 +200,7 @@ final class FakeManager {
     private long ticks;
     private int revealDistance;
     private int buildDistance;
+    private boolean revealOnInteraction;
     private int verifyPerTick;
     private int verifyIntervalTicks;
     private int revealIntervalTicks;
@@ -221,6 +222,7 @@ final class FakeManager {
 
         revealDistance = bounded("reveal-distance", c.getInt("reveal-distance", 6), 1, 32);
         buildDistance = bounded("build-distance", c.getInt("build-distance", 6), 1, 32);
+        revealOnInteraction = c.getBoolean("reveal-on-interaction", true);
 
         double millis = c.getDouble("performance.max-millis-per-tick", 2.0);
         if (!Double.isFinite(millis)) millis = 2.0;
@@ -662,6 +664,47 @@ final class FakeManager {
         }
     }
 
+
+    /**
+     * Korrigiert einen Fake sofort fuer den Spieler, der ihn anklickt oder abbaut.
+     * Dadurch bleibt nach einer Probeaktion kein veralteter Ghost-Block-Zustand stehen.
+     */
+    void revealOnInteraction(Player player, Block block) {
+        if (!revealOnInteraction || player == null || block == null
+                || player.hasPermission("antiesp.bypass")) return;
+
+        World world = block.getWorld();
+        if (!settings.containsKey(world.getEnvironment())
+                || !player.getWorld().equals(world)) return;
+
+        Chunk chunk = block.getChunk();
+        long chunkKey = chunk.getChunkKey();
+        if (!player.isChunkSent(chunkKey)) return;
+
+        ChunkId id = new ChunkId(world.getUID(), chunkKey);
+        ChunkData data = chunks.get(id);
+        UUID playerId = player.getUniqueId();
+        if (data == null || !data.viewers.contains(playerId)) return;
+
+        int packed = pack(block);
+        if (!data.fakes.containsKey(packed)) return;
+
+        int fakeIndex = data.indexOf(packed);
+        BitSet revealed = data.revealed.computeIfAbsent(playerId, ignored -> new BitSet());
+        if (revealed.get(fakeIndex)) return;
+        revealed.set(fakeIndex);
+
+        BlockData realData = block.getBlockData();
+        Location location = block.getLocation();
+        Map<Position, BlockData> realBlocks = new HashMap<>(1);
+        List<TilePacket> tilePackets = new ArrayList<>(1);
+        if (block.getState(false) instanceof TileState tileState) {
+            tilePackets.add(new TilePacket(location, realData, tileState));
+        } else {
+            realBlocks.put(Position.block(block.getX(), block.getY(), block.getZ()), realData);
+        }
+        sendBlockChanges(player, realBlocks, tilePackets);
+    }
 
     // ---------- Spieler- und Welt-Entdeckung ----------
 
@@ -1203,6 +1246,7 @@ final class FakeManager {
             long taskDeadline = Math.min(deadline, System.nanoTime() + sliceNanos);
             List<Integer> exposed = new ArrayList<>();
             int radius = current.cover;
+            Map<Long, BlockSnapshot> blockCache = new HashMap<>();
 
             while (task.cursor < task.positions.length && System.nanoTime() < taskDeadline) {
                 if (!task.scanning) {
@@ -1250,17 +1294,29 @@ final class FakeManager {
                     continue;
                 }
 
-                Block block = world.getBlockAt(bx, by, bz);
-                if (!block.getType().isOccluding()) {
+                long blockKey = coordinateKey(bx, by, bz);
+                BlockSnapshot snapshot = blockCache.get(blockKey);
+                if (snapshot == null) {
+                    Block block = world.getBlockAt(bx, by, bz);
+                    boolean occluding = block.getType().isOccluding();
+                    long stateFingerprint = 0L;
+                    if (occluding) {
+                        BlockData currentBlockData = block.getBlockData();
+                        stateFingerprint = BlockFingerprint.stateFingerprint(
+                                block.getType().ordinal(), currentBlockData.getAsString());
+                    }
+                    snapshot = new BlockSnapshot(occluding, stateFingerprint);
+                    // Bound temporary memory for unusually dense chunks.
+                    if (blockCache.size() < 8192) blockCache.put(blockKey, snapshot);
+                }
+                if (!snapshot.occluding()) {
                     exposed.add(task.activePacked);
                     task.scanning = false;
                     task.cursor++;
                     continue;
                 }
-                BlockData currentBlockData = block.getBlockData();
-                long stateFingerprint = BlockFingerprint.stateFingerprint(
-                        block.getType().ordinal(), currentBlockData.getAsString());
-                task.fingerprint = BlockFingerprint.append(task.fingerprint, stateFingerprint);
+                task.fingerprint = BlockFingerprint.append(
+                        task.fingerprint, snapshot.stateFingerprint());
 
                 task.scanZ++;
                 if (task.scanZ > radius) {

@@ -59,6 +59,13 @@ public final class AntiEspPlugin extends JavaPlugin {
                 if (!comments.isEmpty()) config.setInlineComments(path, comments);
             }
         }
+
+        // Config version is internal metadata and must advance during additive migrations.
+        int currentVersion = config.getInt("config-version", 0);
+        int targetVersion = defaults.getInt("config-version", currentVersion);
+        if (currentVersion < targetVersion) {
+            config.set("config-version", targetVersion);
+        }
         saveConfig();
     }
 

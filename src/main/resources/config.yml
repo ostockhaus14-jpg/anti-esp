@@ -1,9 +1,9 @@
-# AntiESP 1.1.0
+# AntiESP 1.2.0
 # Beim Update werden fehlende Einstellungen automatisch ergaenzt.
 # Vorhandene eigene Werte und deine bestehende "blocks"-Liste bleiben erhalten.
 # Nach manuellen Aenderungen: /antiesp reload
 
-config-version: 2
+config-version: 3
 
 # Interner Seed fuer reproduzierbare, schwer erratbare Fake-Positionen.
 # 0 = beim Start automatisch erzeugen. Nicht veraendern oder weitergeben.
@@ -75,6 +75,10 @@ block-weights: {}
 # Wenn ein Spieler einem Fake naeher kommt, wird nur fuer ihn der echte Block gesendet.
 # Kleiner = Fakes werden frueher aufgedeckt; grosser = Fakes bleiben laenger sichtbar.
 reveal-distance: 6
+# Echte Blockdaten sofort senden, sobald ein Fake angeklickt oder angeschlagen wird.
+# Das verhindert anhaltende Ghost-Block-Zustaende nach einer Interaktion.
+# Premium-Clients koennen weiterhin erkennen, dass ein Fake korrigiert wurde.
+reveal-on-interaction: true
 # Bei einer echten Blockaenderung werden Fakes innerhalb dieses Radius fuer alle entfernt.
 # Groesser = vorsichtiger/sicherer, aber beim Bauen verschwinden mehr Fakes.
 build-distance: 6

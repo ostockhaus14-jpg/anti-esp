@@ -1,4 +1,4 @@
-# AntiESP 1.1.0
+# AntiESP 1.2.0
 
 Paper plugin for Paper 1.21.10 and Java 25. AntiESP sends selected fake block states to a player's client; the real server world is never modified by fake-block generation.
 
@@ -51,11 +51,14 @@ The End uses its own height range and cluster settings. Generation still require
 - `performance.max-millis-per-tick` is the shared AntiESP work budget on the main server thread, not a budget per chunk. At 20 TPS, one tick is 50 ms; a 2 ms setting allows AntiESP to use up to 4% of that time window. Increasing it drains chunk, change, reveal, and verification work faster, but can increase MSPT and lag. Decreasing it reduces per-tick work but makes fake generation and checks take longer.
 - `performance.generation-task-micros-per-tick` caps one chunk-generation task's time slice. Higher values can finish a chunk sooner; lower values distribute the work over more ticks. The shared tick budget still applies.
 - `performance.verification-task-micros-per-tick` sets the equivalent time slice for integrity checks. Higher values clear the checking queue faster but can create larger CPU bursts.
+- During one verification slice, overlapping cover volumes reuse already computed block fingerprints. The temporary cache is discarded at the end of the slice, avoiding repeated work without retaining stale block data across ticks.
 - `performance.verify-chunks-per-tick` controls how many new chunk verifications are started per tick. Zero disables periodic verification; higher values increase background work.
 - `performance.verify-interval-ticks` controls how often a chunk is checked again after a completed pass. 200 ticks is about 10 seconds at 20 TPS.
 - `performance.player-reveal-interval-ticks` controls how often player proximity is checked. 5 ticks is about 0.25 seconds at 20 TPS. Lower values reveal nearby fakes sooner but require more checks.
 - `reveal-distance` controls how close a player must get before a fake is revealed to them.
 - `build-distance` controls how far a tracked block change can invalidate nearby fakes for everyone.
+- `reveal-on-interaction` sends the real block to the interacting player immediately when a fake is clicked or damaged. This prevents a stale fake from remaining as a ghost block after a probe action.
+- This is not a guarantee of complete undetectability. A modified client can still notice that the server corrected a fake block; no client-side fake-block system can make that correction unobservable.
 
 ## Behaviour and safety
 
