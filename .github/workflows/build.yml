@@ -81,23 +81,7 @@ jobs:
           cat paper.log
           test -f plugins/AntiESP/config.yml
           grep -Eq '^secret: -?[1-9][0-9]*$' plugins/AntiESP/config.yml
-          grep -Eq '^config-version: 3
-          sed -n '/^blocks:/,/^[^[:space:]]/p' plugins/AntiESP/config.yml | grep -Fq 'ANCIENT_DEBRIS'
-          grep -Fq 'generation-task-micros-per-tick' plugins/AntiESP/config.yml
-          grep -Fq 'min-y: 8' plugins/AntiESP/config.yml
-          grep -Fq 'max-y: 32' plugins/AntiESP/config.yml
-          grep -Fq 'AntiESP wurde aktiviert' paper.log
-          grep -Fq 'AntiESP neu geladen.' paper.log
-          grep -Fq 'AntiESP:' paper.log
-
-      - name: Upload plugin jar
-        uses: actions/upload-artifact@v7
-        with:
-          name: AntiESP-${{ github.sha }}
-          path: target/AntiESP.jar
-          if-no-files-found: error
-          retention-days: 14
- plugins/AntiESP/config.yml
+          grep -Eq '^config-version: 3$' plugins/AntiESP/config.yml
           grep -Fq 'reveal-on-interaction: true' plugins/AntiESP/config.yml
           sed -n '/^blocks:/,/^[^[:space:]]/p' plugins/AntiESP/config.yml | grep -Fq 'ANCIENT_DEBRIS'
           grep -Fq 'generation-task-micros-per-tick' plugins/AntiESP/config.yml
